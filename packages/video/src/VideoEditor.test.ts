@@ -232,6 +232,13 @@ it.layer(layer)("VideoEditor review", (it) => {
         yield* codeOf(editor.decideProposal(directory, shorter!.id, user, true)),
         "already_decided",
       );
+      assert.deepStrictEqual(
+        (yield* editor.proposals(directory, cutId)).map(({ summary, status }) => [summary, status]),
+        [
+          ["Drop A", "rejected"],
+          ["Louder B", "accepted"],
+        ],
+      );
     }),
   );
 

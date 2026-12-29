@@ -133,6 +133,7 @@ export function AddFootageButton(props: {
         <Dialog open={asksPath} onOpenChange={setAsksPath}>
           <DialogPopup className="sm:max-w-md">
             <form
+              className="contents"
               onSubmit={(event) => {
                 event.preventDefault();
                 setAsksPath(false);
