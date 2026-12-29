@@ -1,4 +1,4 @@
-import { useVideoMentionItems } from "../video/mentions";
+import { useIsVideoInternal, useVideoMentionItems } from "../video/mentions";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg, useGT, useMessages } from "gt-react";
 import {
@@ -228,6 +228,7 @@ export function useComposerMenuItems({
   }));
 
   const videoMentionItems = useVideoMentionItems();
+  const isVideoInternal = useIsVideoInternal();
   const results = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
@@ -274,17 +275,19 @@ export function useComposerMenuItems({
           pathKind: "directory" as const,
           searchTarget: { environmentId, cwd: gitCwd, query: pathTriggerQuery.trim() },
         })),
-        ...workspaceEntries.entries.map((entry) => ({
-          id: `path:${entry.kind}:${entry.path}`,
-          type: "path" as const,
-          path: projectPanelPath(entry.path),
-          pathKind: entry.kind,
-          searchTarget: workspaceEntries.searchedTarget,
-          label: basenameOfPath(entry.path).normalize("NFC"),
-          description: entry.path
-            .slice(0, Math.max(0, entry.path.lastIndexOf("/")))
-            .normalize("NFC"),
-        })),
+        ...workspaceEntries.entries
+          .filter(({ path }) => !isVideoInternal(path))
+          .map((entry) => ({
+            id: `path:${entry.kind}:${entry.path}`,
+            type: "path" as const,
+            path: projectPanelPath(entry.path),
+            pathKind: entry.kind,
+            searchTarget: workspaceEntries.searchedTarget,
+            label: basenameOfPath(entry.path).normalize("NFC"),
+            description: entry.path
+              .slice(0, Math.max(0, entry.path.lastIndexOf("/")))
+              .normalize("NFC"),
+          })),
       ];
     }
     if (composerTrigger.kind === "slash-command") {

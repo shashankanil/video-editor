@@ -76,7 +76,10 @@ export function resolvePierreIconForEntry(
 function resolveFileIcon(pathValue: string) {
   // @pierre/trees only splits paths on `/` and reads extensions from plain objects
   // (so `.constructor` resolves to Object.prototype).
-  const icon = completeIconResolver.resolveIcon("file-tree-icon-file", fileBasename(pathValue));
+  const icon = completeIconResolver.resolveIcon(
+    "file-tree-icon-file",
+    fileBasename(pathValue.replace(/#t=.*$/, "")),
+  );
   const token: unknown = icon?.token;
   return token === undefined || typeof token === "string"
     ? icon

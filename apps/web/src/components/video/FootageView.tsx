@@ -103,7 +103,7 @@ export function FootageView(props: CutViewProps & { readonly narrow?: boolean })
         type="search"
         size="sm"
         value={query}
-        placeholder={gt`Search names and what is said`}
+        placeholder={gt`Search names or words`}
         aria-label={gt`Search footage`}
         onChange={(event) => video.session.setState({ footageQuery: event.currentTarget.value })}
       />

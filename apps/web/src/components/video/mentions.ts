@@ -20,6 +20,16 @@ const MOST_ITEMS = 7;
 const AROUND_PLAYHEAD = 5;
 const NO_FOLDER = { environmentId: "" as EnvironmentId, directory: "" };
 
+/** The project's own records and copies: clips are offered by name, the rest is not for reading. */
+const INTERNAL =
+  /^(?:(?:cache|footage|media|previews|proposals|questions|versions)(?:\/|$)|project\.json$)/;
+
+export function useIsVideoInternal(): (path: string) => boolean {
+  const prefix = useVideoThread()?.mentionPrefix ?? null;
+  return (path) =>
+    prefix !== null && path.startsWith(prefix) && INTERNAL.test(path.slice(prefix.length));
+}
+
 /** Shots, the moment around the playhead, spoken words and clips for the composer's @ menu. */
 export function useVideoMentionItems(): (input: {
   readonly query: string;

@@ -42,7 +42,7 @@ export function PreviewView(props: CutViewProps) {
       cut={cut}
       playback={video.playback}
       label={cut.name}
-      className={upright ? "h-full w-full" : "aspect-video max-h-[420px] w-full"}
+      className={upright ? "h-full w-full items-start" : "aspect-video max-h-[420px] w-full"}
     />
   );
   const strip = (
@@ -117,7 +117,9 @@ function PreviewHead(props: CutViewProps) {
         {current?.name}
       </b>
       <span className="whitespace-nowrap text-muted-foreground text-xs tabular-nums">
-        {current === undefined ? null : gt`${{ number: index + 1 }} of ${{ total: shots.length }}`}
+        {current === undefined
+          ? null
+          : gt`Shot ${{ number: index + 1 }} of ${{ total: shots.length }}`}
       </span>
       <span className="flex-1" />
       <ToggleGroup
@@ -224,7 +226,7 @@ function ShotList(props: CutViewProps & { readonly compact?: boolean }) {
               media={item.media}
               at={item.placed.pieces[0]?.in ?? item.shot.in}
               focusX={item.shot.focusX}
-              className={cn("h-9 shrink-0 rounded-sm", props.compact ? "w-11" : "w-16")}
+              className={"h-9 w-16 shrink-0 rounded-sm"}
             />
             <span className="flex min-w-0 flex-1 flex-col leading-snug">
               <b className="truncate font-medium text-sm" dir="auto">

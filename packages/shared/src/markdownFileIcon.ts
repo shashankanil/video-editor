@@ -71,6 +71,8 @@ const MARKDOWN_FILE_ICONS = [
 
 export type MarkdownFileIcon = (typeof MARKDOWN_FILE_ICONS)[number];
 
+/** A moment in a clip, as in `clip.mp4#t=3,8`. */
+const MEDIA_FRAGMENT_PATTERN = /#t=.*$/;
 const POSITION_SUFFIX_PATTERN = /:\d+(?::\d+)?$/;
 
 const FILE_ICON_BY_NAME: Readonly<Record<string, MarkdownFileIcon>> = {
@@ -319,7 +321,9 @@ const FILE_ICON_BY_EXTENSION: Readonly<Record<string, MarkdownFileIcon>> = {
 
 /** The icon of a file link or path, by its name and then its longest known extension. */
 export function resolveMarkdownFileIcon(value: string): MarkdownFileIcon {
-  const basename = fileBasename(value).replace(POSITION_SUFFIX_PATTERN, "").toLowerCase();
+  const basename = fileBasename(value.replace(MEDIA_FRAGMENT_PATTERN, ""))
+    .replace(POSITION_SUFFIX_PATTERN, "")
+    .toLowerCase();
   if (videoMimeType({ name: basename, mimeType: "" }) !== null) return "video";
   if (Object.hasOwn(FILE_ICON_BY_NAME, basename)) return FILE_ICON_BY_NAME[basename]!;
   if (basename.startsWith("tsconfig.") && basename.endsWith(".json")) {

@@ -83,6 +83,7 @@ function ExportForm({
   };
   return (
     <form
+      className="contents"
       onSubmit={(event) => {
         event.preventDefault();
         void start();

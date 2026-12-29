@@ -112,7 +112,7 @@ export function ScriptView(props: CutViewProps) {
               {current?.name}
             </b>
             <span className="text-muted-foreground text-xs tabular-nums">
-              {gt`${{ number: index + 1 }} of ${{ total: props.shots.length }}`}
+              {gt`Shot ${{ number: index + 1 }} of ${{ total: props.shots.length }}`}
             </span>
             <Transport
               video={video}
