@@ -109,7 +109,7 @@ export const probe = Effect.fn("VideoEditor.probe")(function* (file: string) {
 
 export const render = Effect.fn("VideoEditor.render")(function* (
   request: Omit<RenderRequest, "browserPath">,
-  onProgress: (progress: number, stage: string) => Effect.Effect<void>,
+  onProgress: (progress: { readonly percent: number; readonly stage: string }) => void,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const path = yield* Path.Path;
@@ -156,8 +156,9 @@ export const render = Effect.fn("VideoEditor.render")(function* (
         Stream.runForEach((line) =>
           decodeRenderEvent(line).pipe(
             Effect.flatMap((event) => {
-              if (event.type === "progress") return onProgress(event.progress, event.stage);
-              if (event.type === "done") result = event;
+              if (event.type === "progress")
+                onProgress({ percent: event.progress, stage: event.stage });
+              else if (event.type === "done") result = event;
               else failure = event.message;
               return Effect.void;
             }),

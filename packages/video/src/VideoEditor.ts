@@ -4,10 +4,13 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -42,8 +45,17 @@ export interface RenderedVideo extends MediaTools.MediaFacts {
   readonly warnings: ReadonlyArray<string>;
 }
 
+export type RenderKind =
+  | { readonly kind: "export" }
+  /** Quick and rough, as the cut would be with `proposalIds` applied. */
+  | { readonly kind: "preview"; readonly proposalIds?: ReadonlyArray<string> };
+
+export interface RenderProgress {
+  readonly percent: number;
+  readonly stage: string;
+}
+
 type Operation<A> = Effect.Effect<A, VideoEditorError>;
-type OnProgress = (progress: number, stage: string) => Effect.Effect<void>;
 
 /** `directory` is always the absolute path of a project folder. */
 export class VideoEditor extends Context.Service<
@@ -91,13 +103,19 @@ export class VideoEditor extends Context.Service<
       directory: string,
       proposalIds?: ReadonlyArray<string>,
     ) => Operation<string>;
-    /** A quick render of the cut, as it would be with `proposalIds` applied. */
-    readonly preview: (
+    /** Facts about a file, imported or not. */
+    readonly inspect: (file: string) => Operation<MediaTools.MediaFacts>;
+    /**
+     * Renders one at a time, and keeps going when the caller stops waiting. Asking again for the
+     * same cut joins the running render, or returns the file it made.
+     */
+    readonly render: (directory: string, request: RenderKind) => Operation<RenderedVideo>;
+    /** How far that render is, or undefined when it is not running. */
+    readonly renderProgress: (
       directory: string,
-      proposalIds?: ReadonlyArray<string>,
-      onProgress?: OnProgress,
-    ) => Operation<RenderedVideo>;
-    readonly export: (directory: string, onProgress?: OnProgress) => Operation<RenderedVideo>;
+      request: RenderKind,
+    ) => Operation<RenderProgress | undefined>;
+    readonly cancelRender: (directory: string, request: RenderKind) => Operation<void>;
   }
 >()("@editor/video/VideoEditor") {}
 
@@ -135,7 +153,13 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const scope = yield* Effect.scope;
   const locks = yield* KeyedLock.make<string>();
+  const oneRender = yield* Semaphore.make(1);
+  const renders = new Map<
+    string,
+    { progress: RenderProgress; readonly fiber: Fiber.Fiber<RenderedVideo, VideoEditorError> }
+  >();
   const services = Context.make(FileSystem.FileSystem, fs).pipe(
     Context.add(Path.Path, path),
     Context.add(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -152,6 +176,21 @@ export const make = Effect.gen(function* () {
     path.join(directory, "versions", `${id}.json`);
   const proposalFile = (directory: string, id: string) =>
     path.join(directory, "proposals", `${id}.json`);
+
+  /** Refuses a folder that a link points elsewhere: a caller may only be allowed to write here. */
+  const ownFolder = Effect.fnUntraced(function* (directory: string, name: string) {
+    const folder = path.join(directory, name);
+    yield* fs.makeDirectory(folder, { recursive: true }).pipe(Effect.mapError(toStorageError));
+    const [root, actual] = yield* Effect.all([fs.realPath(directory), fs.realPath(folder)]).pipe(
+      Effect.mapError(toStorageError),
+    );
+    if (actual !== path.join(root, name))
+      return yield* new VideoEditorError({
+        code: "invalid_project",
+        message: `${folder} is a link to another folder.`,
+      });
+    return folder;
+  });
 
   const writeJson = (filePath: string, value: unknown) =>
     writeFileStringAtomically({
@@ -237,6 +276,7 @@ export const make = Effect.gen(function* () {
     version: Pick<Version, "by" | "summary" | "cut" | "proposalId">,
   ) {
     const id = project.lastVersion + 1;
+    yield* ownFolder(directory, "versions");
     yield* writeJson(versionFile(directory, id), {
       id,
       parent: project.head,
@@ -337,8 +377,8 @@ export const make = Effect.gen(function* () {
     const name = path.basename(source);
     const file = `media/${id}-${fileSafe(name)}`;
     const target = path.join(directory, file);
-    yield* fs.makeDirectory(path.dirname(target), { recursive: true }).pipe(
-      Effect.andThen(fs.copyFile(source, target)),
+    yield* ownFolder(directory, "media");
+    yield* fs.copyFile(source, target).pipe(
       Effect.onError(() => Effect.ignore(fs.remove(target))),
       Effect.mapError(toStorageError),
     );
@@ -389,6 +429,7 @@ export const make = Effect.gen(function* () {
         };
       }),
     );
+    yield* ownFolder(directory, "proposals");
     yield* Effect.forEach(made, (proposal) =>
       writeJson(proposalFile(directory, proposal.id), proposal),
     );
@@ -541,7 +582,7 @@ export const make = Effect.gen(function* () {
     { project, cut }: { readonly project: Project; readonly cut: Cut },
     outputPath: string,
     quality: "draft" | "high",
-    onProgress: OnProgress = () => Effect.void,
+    onProgress: (progress: RenderProgress) => void,
   ) {
     if (cut.shots.length === 0)
       return yield* new VideoEditorError({
@@ -552,12 +593,10 @@ export const make = Effect.gen(function* () {
     const entryFile = `.${token}.html`;
     const partial = path.join(path.dirname(outputPath), `.${token}.mp4`);
     // The entry sits in the project folder because the composition's media paths are relative to it.
+    yield* ownFolder(directory, path.basename(path.dirname(outputPath)));
     const { warnings } = yield* fs
-      .makeDirectory(path.dirname(outputPath), { recursive: true })
+      .writeFileString(path.join(directory, entryFile), compositionHtml(project, cut))
       .pipe(
-        Effect.andThen(
-          fs.writeFileString(path.join(directory, entryFile), compositionHtml(project, cut)),
-        ),
         Effect.mapError(toStorageError),
         Effect.andThen(
           MediaTools.render(
@@ -591,32 +630,60 @@ export const make = Effect.gen(function* () {
     return compositionHtml(project, cut);
   });
 
-  const preview = Effect.fn("VideoEditor.preview")(function* (
-    directory: string,
-    proposalIds: ReadonlyArray<string> = [],
-    onProgress?: OnProgress,
-  ) {
+  /** A version and its proposals never change, so they name the finished file too. */
+  const describeRender = Effect.fnUntraced(function* (directory: string, request: RenderKind) {
+    const proposalIds = request.kind === "preview" ? (request.proposalIds ?? []) : [];
     const wanted = yield* cutWith(directory, proposalIds);
-    const suffix = proposalIds.length === 0 ? "" : `-with-${proposalIds.join("-")}`;
-    const name = `v${wanted.project.head}${suffix}`.slice(0, 150);
-    const output = path.join(directory, "previews", `${name}.mp4`);
-    return yield* renderTo(directory, wanted, output, "draft", onProgress);
+    const { name, head } = wanted.project;
+    const outputPath =
+      request.kind === "export"
+        ? path.join(directory, "exports", `${fileSafe(name)}-v${head}.mp4`)
+        : path.join(directory, "previews", `${[`v${head}`, ...proposalIds].join("-with-")}.mp4`);
+    return { wanted, outputPath };
   });
 
-  const exportVideo = Effect.fn("VideoEditor.export")(function* (
+  const render = Effect.fn("VideoEditor.render")(function* (
     directory: string,
-    onProgress?: OnProgress,
+    request: RenderKind,
   ) {
-    const wanted = yield* cutWith(directory, []);
-    const name = `${fileSafe(wanted.project.name)}-v${wanted.project.head}.mp4`;
-    return yield* renderTo(
-      directory,
-      wanted,
-      path.join(directory, "exports", name),
-      "high",
-      onProgress,
-    );
+    const { wanted, outputPath } = yield* describeRender(directory, request);
+    const known = renders.get(outputPath);
+    if (known !== undefined) {
+      const finished = known.fiber.pollUnsafe();
+      const usable =
+        finished === undefined ||
+        (Exit.isSuccess(finished) &&
+          (yield* fs.exists(outputPath).pipe(Effect.orElseSucceed(() => false))));
+      if (usable) return yield* Fiber.join(known.fiber);
+    }
+    const quality = request.kind === "export" ? "high" : "draft";
+    const fiber = yield* renderTo(directory, wanted, outputPath, quality, (progress) => {
+      const job = renders.get(outputPath);
+      if (job !== undefined) job.progress = progress;
+    }).pipe(oneRender.withPermit, Effect.forkIn(scope));
+    renders.set(outputPath, { progress: { percent: 0, stage: "Waiting" }, fiber });
+    return yield* Fiber.join(fiber);
   });
+
+  const renderProgress = Effect.fn("VideoEditor.renderProgress")(function* (
+    directory: string,
+    request: RenderKind,
+  ) {
+    const job = renders.get((yield* describeRender(directory, request)).outputPath);
+    return job?.fiber.pollUnsafe() === undefined ? job?.progress : undefined;
+  });
+
+  const cancelRender = Effect.fn("VideoEditor.cancelRender")(function* (
+    directory: string,
+    request: RenderKind,
+  ) {
+    const job = renders.get((yield* describeRender(directory, request)).outputPath);
+    if (job !== undefined) yield* Fiber.interrupt(job.fiber);
+  });
+
+  const inspect = Effect.fn("VideoEditor.inspect")((file: string) =>
+    MediaTools.probe(file).pipe(Effect.provide(services)),
+  );
 
   const serial =
     <Args extends ReadonlyArray<unknown>, A>(
@@ -640,8 +707,10 @@ export const make = Effect.gen(function* () {
     lock: serial(lock),
     unlock: serial(unlock),
     composition,
-    preview,
-    export: exportVideo,
+    inspect,
+    render,
+    renderProgress,
+    cancelRender,
   });
 });
 

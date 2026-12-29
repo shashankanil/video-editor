@@ -174,6 +174,22 @@ it.layer(layer)("VideoEditor", (it) => {
     }),
   );
 
+  it.effect("does not write through a linked folder", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { editor, directory } = yield* project;
+      const elsewhere = yield* fs.makeTempDirectoryScoped();
+      yield* fs.symlink(elsewhere, path.join(directory, "proposals"));
+      const change = { summary: "Quieter", changes: [setVolume("shot_a", 0.5)] };
+      assert.strictEqual(
+        yield* codeOf(editor.propose(directory, agent, [change])),
+        "invalid_project",
+      );
+      assert.deepStrictEqual(yield* fs.readDirectory(elsewhere), []);
+    }),
+  );
+
   it.effect("escapes text in the composition", () =>
     Effect.gen(function* () {
       const { editor, directory } = yield* project;
@@ -228,7 +244,7 @@ it.layer(layer)("VideoEditor", (it) => {
       yield* editor.apply(directory, second!.id, user);
       yield* editor.reject(directory, third!.id);
 
-      const file = yield* editor.export(directory);
+      const file = yield* editor.render(directory, { kind: "export" });
       assert.deepInclude(file, {
         kind: "video",
         width: 320,

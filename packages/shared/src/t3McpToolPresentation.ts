@@ -57,6 +57,7 @@ export type T3McpToolSummaryAction =
   | "environment-update"
   | "theme-read"
   | "theme-set"
+  | "video"
   | "widget-set"
   | "widget-list"
   | "widget-delete"
@@ -452,6 +453,15 @@ const T3_MCP_TOOL_DEFINITIONS = {
   ),
   t3_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   t3_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
+  video_create_project: tool(["Create", "Creating", "Created", "a video project"], "video"),
+  video_inspect_media: tool(["Inspect", "Inspecting", "Inspected", "media"], "video"),
+  video_import_media: tool(["Import", "Importing", "Imported", "media"], "video"),
+  video_read_cut: tool(["Read", "Reading", "Read", "the cut"], "video"),
+  video_propose: tool(["Propose", "Proposing", "Proposed", "video edits"], "video"),
+  video_decide_proposal: tool(["Decide", "Deciding", "Decided", "a video edit"], "video"),
+  video_undo: tool(["Undo", "Undoing", "Undid", "a video edit"], "video"),
+  video_lock_shot: tool(["Lock", "Locking", "Locked", "a shot"], "video"),
+  video_render: tool(["Render", "Rendering", "Rendered", "the video"], "video"),
   t3_widget_set: tool(["Set", "Setting", "Set", "a Home Screen widget"], "widget-set"),
   t3_widget_list: tool(["List", "Listing", "Listed", "Home Screen widgets"], "widget-list"),
   t3_widget_delete: tool(

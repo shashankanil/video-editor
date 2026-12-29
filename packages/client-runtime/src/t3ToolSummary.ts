@@ -1633,6 +1633,12 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    // Plain English until the editor's own copy is designed: a message here changes every catalog.
+    case "video": {
+      const times = selected.length === 1 ? "once" : `${selected.length} times`;
+      label = done ? `Worked on the video ${times}` : `Tried to work on the video ${times}`;
+      break;
+    }
     case "widget-set": {
       const count = selected.length;
       label = done
