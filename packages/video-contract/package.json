@@ -1,0 +1,13 @@
+{
+  "name": "@editor/video-contract",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./project": "./src/project.ts",
+    "./views": "./src/views.ts",
+    "./rpc": "./src/rpc.ts"
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  }
+}
