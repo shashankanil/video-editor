@@ -90,13 +90,14 @@ Most changes are one import and one replaced name.
 
 ### Build
 
-| Files                                                                                                         | Why                                                         |
-| ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `apps/server/vite.config.ts`                                                                                  | Builds the render worker beside the server; test alias      |
-| `scripts/lib/cli-external-packages.ts`, `scripts/build-desktop-artifact.ts`                                   | Keep HyperFrames out of the bundle and ship it as a package |
-| `pnpm-workspace.yaml`                                                                                         | Stops Puppeteer's install script, which downloads Chrome    |
-| `vite.config.ts`, `apps/desktop/vite.config.ts`, `packages/client-runtime/vite.config.ts`                     | Test alias                                                  |
-| `package.json` of `apps/{desktop,server,web}`, `packages/{contracts,shared,ssh}`, `scripts`; `pnpm-lock.yaml` | Dependencies                                                |
+| Files                                                                                                         | Why                                                                                      |
+| ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `apps/server/vite.config.ts`                                                                                  | Builds the render worker beside the server; test alias                                   |
+| `scripts/lib/cli-external-packages.ts`, `scripts/build-desktop-artifact.ts`                                   | Keep HyperFrames out of the bundle and ship it as a package                              |
+| `pnpm-workspace.yaml`                                                                                         | Stops Puppeteer's install script, which downloads Chrome                                 |
+| `scripts/lib/third-party-licenses.ts`, `third-party-licenses.config.json`, `third-party-licenses/spdx`        | Licence notices for HyperFrames, Puppeteer and libvips; our packages are not third party |
+| `vite.config.ts`, `apps/desktop/vite.config.ts`, `packages/client-runtime/vite.config.ts`                     | Test alias                                                                               |
+| `package.json` of `apps/{desktop,server,web}`, `packages/{contracts,shared,ssh}`, `scripts`; `pnpm-lock.yaml` | Dependencies                                                                             |
 
 `git diff --stat aeb0d6df6cb -- . ':!packages/product' ':!packages/video*'` shows the current list.
 
@@ -141,8 +142,8 @@ Nothing here has run on macOS yet.
 
 - **Beside T3 Code.** Both open at once, with separate data (`~/.videoeditor`), ports, Dock icons and
   `videoeditor://` links. Quit one: the other stays.
-- **Native modules.** `node-pty`, `koffi`, `ffi-rs`, `@napi-rs/keyring`, `onnxruntime-node` and
-  `@transcribe-cpp` load as arm64 inside the packaged app.
+- **Native modules.** `node-pty`, `koffi`, `ffi-rs`, `@napi-rs/keyring`, `onnxruntime-node`,
+  `@transcribe-cpp` and `sharp` (HyperFrames uses it) load as arm64 inside the packaged app.
 - **ffmpeg and ffprobe.** None is shipped yet. A darwin-arm64 build has to be chosen, signed and put
   outside the asar archive. A GPL build brings libx264; an LGPL build has to use VideoToolbox.
 - **Render browser.** `chrome-headless-shell` 158.0.8127.107 exists for `mac-arm64`. Google's builds
