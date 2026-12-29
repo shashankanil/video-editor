@@ -8,14 +8,16 @@ endorsed by the T3 Code authors. Their licence and copyright notices stay in pla
 
 ## What we added
 
-| Path                                 | What it is                                                                    |
-| ------------------------------------ | ----------------------------------------------------------------------------- |
-| `packages/product`                   | The app's identity: name, ids, folders, ports, URL scheme, update feed, icon  |
-| `packages/video-contract`            | Types and calls shared by the screens and the server                          |
-| `packages/video`                     | Project format, edit rules, comparison, HyperFrames composition and rendering |
-| `apps/server/src/mcp/toolkits/video` | The tools agents call                                                         |
-| `apps/server/src/video`              | The calls the screens make                                                    |
-| `scripts/write-product-icons.ts`     | Draws every icon size from `packages/product/icon.svg`                        |
+| Path                                   | What it is                                                                           |
+| -------------------------------------- | ------------------------------------------------------------------------------------ |
+| `packages/product`                     | The app's identity: name, ids, folders, ports, URL scheme, update feed, icon         |
+| `packages/video-contract`              | Types and calls shared by the screens and the server                                 |
+| `packages/video`                       | Project format, edit rules, comparison, HyperFrames composition and rendering        |
+| `apps/server/src/mcp/toolkits/video`   | The tools agents call                                                                |
+| `apps/server/src/video`                | The calls the screens make                                                           |
+| `apps/web/src/components/video`        | The screens: new thread, the video panel, cards, question, header and sidebar pieces |
+| `packages/client-runtime/src/video.ts` | Rules the screens share: lengths, words, mentions, card placement, status            |
+| `scripts/write-product-icons.ts`       | Draws every icon size from `packages/product/icon.svg`                               |
 
 ### Renaming the app
 
@@ -88,6 +90,24 @@ Most changes are one import and one replaced name.
 | `packages/shared/src/t3McpToolPresentation.ts`, `packages/client-runtime/src/t3ToolSummary.ts`                                                                                        | How the tools read in a thread. The summary is English only, so no translation file changes |
 | `apps/server/src/provider/agentContextBudget.json`, `evals/mcp-tool-use/run.ts`                                                                                                       | Upstream's list of tools and its size: 84,537 bytes, was 65,481                             |
 
+### Screens
+
+Each of these is a hook, a slot or a label; what it shows lives in `apps/web/src/components/video`.
+
+| Files                                                                                                                                                                                                | Why                                                                                                                       |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `apps/web/src/components/ChatView.tsx`                                                                                                                                                               | Provides the thread's film to everything below it; footage and Main on a new thread; adds the picked footage when sending |
+| `chat/ChatComposer.tsx`, `chat/useComposerMenuItems.ts`                                                                                                                                              | The film's question above the message, the placeholder, and shots, times, words and clips under `@`                       |
+| `ComposerPromptEditorTiptap.tsx`, `chat/CollapsedComposerPromptPreview.tsx`, `ChatMarkdown.tsx`, `pierre-icons.ts`, `packages/shared/src/markdownFileIcon.ts`                                        | Names and icons for mentions of a part of a clip; clicking one shows it                                                   |
+| `chat/MessagesTimeline.tsx`, `MessagesTimeline.logic.ts`, `session-logic.ts`                                                                                                                         | A row for the cut, proposal and export cards                                                                              |
+| `chat/ChatHeader.tsx`, `chat/DraftHeroHeadline.tsx`                                                                                                                                                  | The cut's menu, Bring into Main and Export; the new thread's headline                                                     |
+| `RightPanelTabs.tsx`, `chat/RightPanelSurfaceContent.tsx`, `chat/ChatRightPanel.tsx`, `rightPanelStore.ts`, `closedViewStore.ts`, `lib/copyThreadReference.ts`, `hooks/usePreviewPanelInlineSize.ts` | The panel's video tabs, and a wider default for them                                                                      |
+| `sidebar/SidebarThreadRow.tsx`                                                                                                                                                                       | A thread's cut, its length and its status                                                                                 |
+| `sidebar/SidebarChrome.tsx`, `ui/standalone-page.tsx`                                                                                                                                                | Our name in place of the T3 wordmark                                                                                      |
+| `hooks/useHiddenNavigationEntries.ts`                                                                                                                                                                | Pull requests and Issues start hidden; Settings still shows them                                                          |
+| `chat/TimelineToolActivityIcon.tsx`, `packages/client-runtime/src/work-log/entryIcon.ts`, `apps/mobile` `thread-work-log.tsx` and `AppSymbol.android.tsx`, `apps/mobile-nitro` `Timeline.tsx`        | A film icon for the video tools                                                                                           |
+| `index.css`                                                                                                                                                                                          | Colours for proposed changes                                                                                              |
+
 ### Build
 
 | Files                                                                                                         | Why                                                                                      |
@@ -104,12 +124,12 @@ Most changes are one import and one replaced name.
 
 ### Still T3 Code
 
-- About a thousand mentions in the app's own text and its wordmark, until the new screens replace
-  them.
+- About a thousand mentions in the app's own text.
 - The MCP server is still called `t3-code`; agents' saved permissions use that name.
 - Starting a remote server over SSH installs T3 Code's published server, which has no video tools.
 - `/etc/t3code`, `/Library/Application Support/T3Code` and the Windows registry key for managed
-  policy; `~/.t3/device` on remote device hosts; the Linux screen capture helpers; the phone apps.
+  policy; `~/.t3/device` on remote device hosts; the Linux screen capture helpers; the phone apps, which
+  show a video thread as an ordinary one.
 - Rendering does not work from inside WSL.
 
 ## Pulling upstream updates
@@ -140,6 +160,9 @@ Run the tests of `packages/product`, `packages/video`, `apps/server/src/video`,
 ## To check on a Mac
 
 Nothing here has run on macOS yet.
+
+- **Playback.** HEVC and ProRes clips in Electron's player; scrubbing a
+  long file; the footage picker and dropped files.
 
 - **Beside T3 Code.** Both open at once, with separate data (`~/.videoeditor`), ports, Dock icons and
   `videoeditor://` links. Quit one: the other stays.

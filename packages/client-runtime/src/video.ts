@@ -192,6 +192,9 @@ export function parseVideoMention(mention: string): VideoMention | null {
 /** Imported files carry their id in front of the name they had. */
 const IMPORTED_FILE = /^media_[0-9a-f]+-/;
 
+/** Prose that names imported files, with the names they had. */
+export const withoutMediaIds = (text: string) => text.replace(/\bmedia_[0-9a-f]{12}-/g, "");
+
 /** What a chip for this path says when it is footage or a part of it; null for any other file. */
 export function videoPathLabel(path: string): string | null {
   const mention = parseVideoMention(path);

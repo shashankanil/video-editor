@@ -1,4 +1,5 @@
 import { CutActions } from "../video/CutActions";
+import { useVideoThread } from "../video/videoThread";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -318,11 +319,13 @@ export const ChatHeader = memo(function ChatHeader({
       />
     </>
   ) : null;
+  // Beside an open film the title needs the room; the sidebar names the project.
+  const narrowProject = useVideoThread()?.cut ? "@max-xl/thread-header:hidden" : "";
   return (
     <div
       ref={breadcrumbContainerRef}
       className={cn(
-        "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
+        "@container/thread-header flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
         rightPanelOpen ? "pr-10" : "pr-24",
       )}
       onContextMenu={handleHeaderContextMenu}
@@ -333,7 +336,7 @@ export const ChatHeader = memo(function ChatHeader({
       >
         {activeProject ? (
           <>
-            <WorkspaceBreadcrumbItem className="shrink">
+            <WorkspaceBreadcrumbItem className={cn("shrink", narrowProject)}>
               {onNewThreadInProject === undefined ? (
                 <SharedTooltipTrigger
                   render={
@@ -366,7 +369,7 @@ export const ChatHeader = memo(function ChatHeader({
                 </SharedTooltipTrigger>
               )}
             </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator>
+            <WorkspaceBreadcrumbSeparator className={narrowProject}>
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbSeparator>
           </>

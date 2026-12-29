@@ -8,6 +8,7 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { truncate } from "@t3tools/shared/String";
 
 import { composerModelMentionsToPlainText } from "../composerModelMentions.ts";
+import { withoutMediaIds } from "../video.ts";
 
 export interface ThreadTitleSeedInput {
   readonly text: string;
@@ -38,7 +39,7 @@ export function threadTitleTextFromPrompt(value: string, resolve: M = mSource): 
   return (
     normalizeTitleSeed(
       composerModelMentionsToPlainText(
-        composerFileLinksToPlainText(prose),
+        withoutMediaIds(composerFileLinksToPlainText(prose)),
         (_source, { model }) => model,
       ),
     ) || (imageIds.size > 0 ? attachedImagesTitle(imageIds.size, resolve) : "")

@@ -79,7 +79,7 @@ function BringIntoMain({ video }: { readonly video: VideoThread }) {
       }
     >
       <MergeIcon />
-      <span className="hidden @2xl/header-actions:inline">
+      <span className="hidden @3xl/thread-header:inline">
         <T>Bring into Main</T>
       </span>
     </SharedTooltipTrigger>
@@ -97,7 +97,7 @@ function CutMenu({ video }: { readonly video: VideoThread }) {
         render={<Button size="compact" variant="ghost" />}
       >
         <GitBranchIcon />
-        <span className="max-w-24 truncate" dir="auto">
+        <span className="hidden max-w-24 truncate @md/thread-header:inline" dir="auto">
           {cut.name}
         </span>
         <ChevronDownIcon />
