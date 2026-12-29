@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./edit": "./src/edit.ts",
+    "./mediaTools": "./src/mediaTools.ts",
     "./VideoEditor": "./src/VideoEditor.ts",
     "./testing": "./src/testing.ts"
   },

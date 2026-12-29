@@ -290,6 +290,7 @@ import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
+import { VIDEO_RPC_SCOPES, videoHandlers } from "./video/videoRpcs.ts";
 import {
   attachmentRelativePath,
   chatAttachmentStableKey,
@@ -1351,7 +1352,13 @@ const TERMINAL_WS_RPC_TAGS = [
 ] as const;
 export const TerminalWsRpcGroup = pickServerWsRpcGroup(TERMINAL_WS_RPC_TAGS);
 
+const VIDEO_WS_RPC_TAGS = Object.keys(VIDEO_RPC_SCOPES) as ReadonlyArray<
+  keyof typeof VIDEO_RPC_SCOPES
+>;
+const layerVideoWsRpc = pickServerWsRpcGroup(VIDEO_WS_RPC_TAGS).toLayer(videoHandlers);
+
 const EXTRACTED_WS_RPC_TAGS = new Set<string>([
+  ...VIDEO_WS_RPC_TAGS,
   ...SERVER_CONFIG_WS_RPC_TAGS,
   ...SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS,
   ...AUTH_ACCESS_WS_RPC_TAGS,
@@ -1361,6 +1368,7 @@ const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...TERMINAL_WS_RPC_TAGS,
 ]);
 type ExtractedWsRpcTag =
+  | (typeof VIDEO_WS_RPC_TAGS)[number]
   | (typeof SERVER_CONFIG_WS_RPC_TAGS)[number]
   | (typeof SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS)[number]
   | (typeof AUTH_ACCESS_WS_RPC_TAGS)[number]
@@ -3459,6 +3467,7 @@ const layerWsRpc = (
     }),
     layerVcsStatusAndWorkspaceWsRpc,
     layerTerminalWsRpc,
+    layerVideoWsRpc,
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
