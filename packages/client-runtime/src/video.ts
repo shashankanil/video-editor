@@ -17,14 +17,15 @@ export function formatLength(seconds: number): string {
 /** Where a playhead is, which must not read as a second it has not reached. */
 export const formatPosition = (seconds: number) => formatLength(Math.floor(seconds + 1e-3));
 
-/** `−2.1 s`, `+10 s`, `−0:57 min`-sized values as `−0:57`. Empty when nothing changes. */
-export function formatDelta(seconds: number): string {
-  const size = Math.abs(seconds);
-  if (size < 0.05) return "";
-  const sign = seconds < 0 ? "−" : "+";
-  if (size >= 59.5) return `${sign}${formatLength(size)}`;
-  return `${sign}${size >= 10 ? Math.round(size) : Number(size.toFixed(1))} s`;
+/** `2.1 s`, `10 s`, and `1:12` from a minute up. */
+export function formatDuration(seconds: number): string {
+  if (seconds >= 59.5) return formatLength(seconds);
+  return `${seconds >= 10 ? Math.round(seconds) : Number(seconds.toFixed(1))} s`;
 }
+
+/** What a change adds to the film: `−2.1 s`, `+1:12`. Empty when nothing changes. */
+export const formatDelta = (seconds: number) =>
+  Math.abs(seconds) < 0.05 ? "" : `${seconds < 0 ? "−" : "+"}${formatDuration(Math.abs(seconds))}`;
 
 type TimelineShot = Timeline["shots"][number];
 

@@ -51,6 +51,10 @@ const DevicePanel = lazyPanel(async () => ({
 const FilePreviewPanel = lazyPanel(() => import("../files/FilePreviewPanel"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
 
+const VideoPanel = lazyPanel(async () => ({
+  default: (await import("../video/VideoPanel")).VideoPanel,
+}));
+
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
   "visible" | "threadRef" | "surface"
@@ -452,6 +456,12 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
               useRightPanelStore.getState().show(threadRef);
             }}
           />
+        </Suspense>
+      );
+    case "video":
+      return (
+        <Suspense fallback={null}>
+          <VideoPanel view={surface.view} visible={visible} />
         </Suspense>
       );
     case "files":

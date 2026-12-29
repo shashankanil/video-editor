@@ -108,6 +108,8 @@ import { useEnvironmentQuery } from "~/state/query";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
 import { PreviewPanelShell, type PreviewPanelMode } from "./preview/PreviewPanelShell";
+import { useVideoSurfaceActions, VIDEO_SURFACES, withVideoSurfaces } from "./video/videoSurfaces";
+import { VideoTabBadge } from "./video/VideoTabBadge";
 import { FaviconImage } from "./preview/PreviewFaviconIcon";
 import { previewBridge } from "./preview/previewBridge";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -387,7 +389,7 @@ function RightPanelEmptyState(props: {
   const messages = useMessages();
   const [highlight, setHighlight] = useState(-1);
 
-  const actions = [
+  const actions = withVideoSurfaces(useVideoSurfaceActions(), [
     {
       label: msg("Browser"),
       icon: Globe2,
@@ -474,7 +476,7 @@ function RightPanelEmptyState(props: {
           },
         ]
       : []),
-  ] as const;
+  ] as const);
 
   type SurfaceAction = (typeof actions)[number];
 
@@ -674,6 +676,8 @@ function surfaceTitle(
       return resolve(msg("Linked items"));
     case "subagents":
       return resolve(msg("Subagents"));
+    case "video":
+      return resolve(VIDEO_SURFACES[surface.view].label);
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
@@ -791,6 +795,10 @@ function SurfaceIcon({
           ) : null}
         </>
       );
+    case "video": {
+      const Icon = VIDEO_SURFACES[surface.view].icon;
+      return <Icon className="size-3 shrink-0" />;
+    }
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
@@ -1257,6 +1265,7 @@ function RightPanelTab(
           }
         />
       )}
+      {surface.kind === "video" ? <VideoTabBadge view={surface.view} /> : null}
     </>
   );
   return (
@@ -1371,7 +1380,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     });
   };
 
-  const addSurfaceActions = [
+  const addSurfaceActions = withVideoSurfaces(useVideoSurfaceActions(), [
     {
       label: msg("Browser"),
       icon: Globe2,
@@ -1455,7 +1464,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           },
         ]
       : []),
-  ] as const;
+  ] as const);
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
   if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);

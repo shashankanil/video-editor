@@ -34,8 +34,27 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "video",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
+
+/** The video tabs, in the order a new video thread opens them. */
+export const VIDEO_PANEL_VIEWS = [
+  "preview",
+  "script",
+  "changes",
+  "footage",
+  "timeline",
+  "compare",
+] as const;
+export type VideoPanelView = (typeof VIDEO_PANEL_VIEWS)[number];
+type VideoSurface = { id: `video:${VideoPanelView}`; kind: "video"; view: VideoPanelView };
+
+const videoSurface = (view: VideoPanelView): VideoSurface => ({
+  id: `video:${view}`,
+  kind: "video",
+  view,
+});
 
 export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code" | "artifacts";
 
@@ -123,7 +142,9 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
-    };
+    }
+  /** One view of the thread's cut in a video project. */
+  | VideoSurface;
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -214,9 +235,19 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "video"
     >,
   ) => void;
+  openVideo: (ref: ScopedThreadRef, view: VideoPanelView) => void;
+  /** Gives a thread that never had a panel its video tabs. Not a user action. */
+  openVideoTabs: (ref: ScopedThreadRef) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
@@ -351,6 +382,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "video"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -849,6 +881,11 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     }
                     // Also drops kinds this build does not know, such as one a newer build saved.
                     if (!(RIGHT_PANEL_KINDS as ReadonlyArray<unknown>).includes(kind)) return [];
+                    if (surface.kind === "video") {
+                      return VIDEO_PANEL_VIEWS.includes(surface.view)
+                        ? [videoSurface(surface.view)]
+                        : [];
+                    }
                     if (surface.kind === "linked-thread") {
                       const decoded = decodeLinkedThreadSurface(surface);
                       return decoded === null ? [] : [decoded];
@@ -1185,6 +1222,26 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             }
             return upsertSurface(current, singletonSurface(kind));
           }),
+        ),
+      openVideo: (ref, view) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) =>
+            upsertSurface(current, videoSurface(view)),
+          ),
+        ),
+      openVideoTabs: (ref) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(ref), (current) =>
+            current !== EMPTY_THREAD_STATE
+              ? current
+              : {
+                  isOpen: true,
+                  activeSurfaceId: videoSurface("preview").id,
+                  surfaces: VIDEO_PANEL_VIEWS.filter((view) => view !== "compare").map(
+                    videoSurface,
+                  ),
+                },
+          ),
         ),
       openDevice: (ref, target, automatic = false) =>
         set((state) =>
