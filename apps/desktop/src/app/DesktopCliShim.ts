@@ -1,3 +1,4 @@
+import { product } from "@editor/product";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -10,7 +11,7 @@ import { makeComponentLogger } from "./DesktopObservability.ts";
 // AppImage mounts change each run; the launcher must mount the image itself.
 const { logInfo, logWarning } = makeComponentLogger("desktop-cli-shim");
 
-export const MARKER = "Written by T3 Code: runs the desktop app's bundled t3 CLI.";
+export const MARKER = `Written by ${product.name}: runs the desktop app's bundled ${product.command} CLI.`;
 
 const SERVER_ENTRY = "apps/server/dist/bin.mjs";
 

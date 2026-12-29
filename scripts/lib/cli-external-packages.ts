@@ -5,6 +5,8 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
   "@cursor/sdk",
   // Playwright reads package.json and browsers.json beside its runtime modules.
   "playwright-core",
+  // The render worker loads HyperFrames, which reads its runtime and starts workers beside its modules.
+  "@hyperframes/",
   "node-pty",
   "ffi-rs",
   "@yuuang/",

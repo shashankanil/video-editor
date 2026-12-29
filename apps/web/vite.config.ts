@@ -1,3 +1,5 @@
+import { product } from "@editor/product";
+import { upstreamIdentity } from "../../packages/product/src/testAlias";
 import * as NodeZlib from "node:zlib";
 
 import react from "@vitejs/plugin-react";
@@ -29,7 +31,7 @@ Object.assign(process.env, repoEnv);
 // Signal single-origin dev explicitly; loadRepoEnv can restore deleted URL keys from .env.
 const isSingleOriginDev = process.env.T3CODE_SINGLE_ORIGIN_DEV === "1";
 
-const port = Number(process.env.PORT ?? 5733);
+const port = Number(process.env.PORT ?? product.ports.devWeb);
 // The dev runner names the address its announced URL uses; a HOST from .env must not move the
 // bind elsewhere, where another account could serve that URL.
 const runnerHost = process.env.T3CODE_DEV_WEB_HOST?.trim();
@@ -90,7 +92,9 @@ const buildSourcemap: boolean | "hidden" =
 
 const unitTestProject = {
   extends: true,
-  resolve: { alias: [{ find: /^gt-react$/, replacement: "gt-react/testing" }] },
+  resolve: {
+    alias: [{ find: /^gt-react$/, replacement: "gt-react/testing" }, upstreamIdentity],
+  },
   test: {
     name: "unit",
     include: ["src/**/*.test.{ts,tsx}"],
@@ -129,6 +133,7 @@ function pendingResponsePlugin(): Plugin {
 
 const browserTestProject = {
   extends: true,
+  resolve: { alias: [upstreamIdentity] },
   plugins: [pendingResponsePlugin()],
   // Pre-bundle lazy browser and worker dependencies to avoid mid-run reloads.
   optimizeDeps: {
@@ -395,8 +400,10 @@ function bootstrapTitlePlugin(): Plugin {
         hostedAppChannel: configuredHostedAppChannel,
         development,
       });
-      const title = formatAppDisplayName({ baseName: "T3 Code", stageLabel });
-      return html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
+      const title = formatAppDisplayName({ baseName: product.name, stageLabel });
+      return html
+        .replaceAll("T3 Code", product.name)
+        .replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
     },
   };
 }

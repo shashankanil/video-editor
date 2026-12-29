@@ -1,3 +1,4 @@
+import { product } from "@editor/product";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   buildEnvironmentCaptureCommand,
@@ -346,7 +347,13 @@ export const expandHomePath = Effect.fn(function* (input: string) {
 export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
   const { join, resolve } = yield* Path.Path;
   if (!raw || raw.trim().length === 0) {
-    return join(yield* HostProcess.HomeDirectory, ".t3");
+    return join(yield* HostProcess.HomeDirectory, product.dataDirectory);
   }
-  return resolve(yield* expandHomePath(raw.trim()));
+  const home = yield* HostProcess.HomeDirectory;
+  const requested = resolve(yield* expandHomePath(raw.trim()));
+  // A T3 Code terminal passes its own T3CODE_HOME to what it starts, this app included.
+  return product.foreignDataDirectory !== null &&
+    requested === join(home, product.foreignDataDirectory)
+    ? join(home, product.dataDirectory)
+    : requested;
 });

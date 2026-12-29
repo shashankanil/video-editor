@@ -1,4 +1,5 @@
 // T3 ingest retains events and deduplicates retries by UUID.
+import { product } from "@editor/product";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveTelemetryStatus } from "@t3tools/shared/otelEnvironment";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
@@ -115,7 +116,7 @@ function retryDelayMs(failures: number, random: number): number {
 
 const TelemetryEnvConfig = Config.all({
   ingestHost: Config.String("T3CODE_TELEMETRY_HOST").pipe(
-    Config.withDefault("https://ingest.t3.codes"),
+    Config.withDefault(product.telemetryHost ?? ""),
   ),
   flushBatchSize: Config.Number("T3CODE_TELEMETRY_FLUSH_BATCH_SIZE").pipe(Config.withDefault(20)),
   maxBufferedEvents: Config.Number("T3CODE_TELEMETRY_MAX_BUFFERED_EVENTS").pipe(

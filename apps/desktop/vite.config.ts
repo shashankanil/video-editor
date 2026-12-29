@@ -1,3 +1,4 @@
+import { upstreamIdentity } from "../../packages/product/src/testAlias.ts";
 import "vite-plus/test/config";
 import * as NodeOS from "node:os";
 
@@ -220,6 +221,7 @@ export default defineConfig({
     },
   ],
   test: {
+    alias: [upstreamIdentity],
     ...testWorkerLimit(),
     // The Windows lane runs workspace suites concurrently; filesystem-heavy
     // desktop integration tests can exceed Vitest's 5 second default there.

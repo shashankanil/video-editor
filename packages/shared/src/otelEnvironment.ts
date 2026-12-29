@@ -1,3 +1,4 @@
+import { product } from "@editor/product";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Data from "effect/Data";
@@ -376,6 +377,7 @@ export function resolveTelemetryStatus(input: {
   if (input.deniedByPolicy !== undefined) {
     return locked("off", input.deniedByPolicy.trim(), "managed_policy");
   }
+  if (product.telemetryHost === null) return locked("off", "This build sends no usage data");
   if (T3CODE_TRUE.includes(read("DO_NOT_TRACK"))) return locked("off", "DO_NOT_TRACK");
   const enabled = read("T3CODE_TELEMETRY_ENABLED");
   if (T3CODE_FALSE.includes(enabled)) return locked("off", "T3CODE_TELEMETRY_ENABLED");

@@ -543,6 +543,9 @@ importers:
       '@crowecawcaw/xa11y':
         specifier: 0.15.4
         version: 0.15.4
+      '@editor/product':
+        specifier: workspace:*
+        version: link:../../packages/product
       '@effect/platform-node':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))(redis@6.2.1)
@@ -1180,6 +1183,9 @@ importers:
       '@ff-labs/fff-node':
         specifier: 0.11.0
         version: 0.11.0(patch_hash=93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252)
+      '@hyperframes/producer':
+        specifier: 0.10.80
+        version: 0.10.80(@types/node@24.12.4)(yauzl@3.4.0)
       '@muse-code/sdk':
         specifier: 1.4.6
         version: 1.4.6(patch_hash=e77dbb28105a39fad317279d9f89343903dcdd4e7048dfc6733338cdb9c234f9)(@types/node@24.12.4)
@@ -1322,6 +1328,12 @@ importers:
         specifier: ^4.6.5
         version: 4.6.7
     devDependencies:
+      '@editor/product':
+        specifier: workspace:*
+        version: link:../../packages/product
+      '@editor/video':
+        specifier: workspace:*
+        version: link:../../packages/video
       '@effect/graphql-generator':
         specifier: 'catalog:'
         version: 4.2.0(@effect/platform-node@4.2.0(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))(redis@6.2.1))(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))
@@ -1433,6 +1445,9 @@ importers:
       '@dnd-kit/utilities':
         specifier: ^3.2.2
         version: 3.2.2(react@19.3.0)
+      '@editor/product':
+        specifier: workspace:*
+        version: link:../../packages/product
       '@effect/atom-react':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))(react@19.3.0)(scheduler@0.28.0)
@@ -2137,6 +2152,27 @@ importers:
         specifier: 1.12.0
         version: 1.12.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
 
+  packages/product:
+    devDependencies:
+      '@effect/platform-node':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))(redis@6.2.1)
+      '@effect/vitest':
+        specifier: 4.2.0
+        version: 4.2.0(patch_hash=ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0)(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
+      '@t3tools/shared':
+        specifier: workspace:*
+        version: link:../shared
+      '@types/node':
+        specifier: 24.12.4
+        version: 24.12.4
+      effect:
+        specifier: 4.2.2
+        version: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
+      vite-plus:
+        specifier: 1.12.0
+        version: 1.12.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
+
   packages/provider-acp:
     dependencies:
       '@t3tools/contracts':
@@ -2581,6 +2617,9 @@ importers:
 
   packages/shared:
     dependencies:
+      '@editor/product':
+        specifier: workspace:*
+        version: link:../product
       '@noble/curves':
         specifier: 'catalog:'
         version: 1.9.1
@@ -3082,6 +3121,9 @@ importers:
 
   packages/ssh:
     dependencies:
+      '@editor/product':
+        specifier: workspace:*
+        version: link:../product
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -3172,6 +3214,9 @@ importers:
       '@e2e-dev/web':
         specifier: 0.15.5
         version: 0.15.5(e2e@0.24.0(ai@7.0.187(zod@4.6.7)))
+      '@editor/product':
+        specifier: workspace:*
+        version: link:../packages/product
       '@effect/platform-node':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))(redis@6.2.1)

@@ -1,3 +1,4 @@
+import { product } from "@editor/product";
 import {
   DESKTOP_UPDATE_RESTART_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
@@ -392,7 +393,7 @@ const dpkgOwnsExecutable = Effect.fn("desktop.updates.dpkgOwnsExecutable")(
 
     // Startup waits for this, and --search scans the files of every installed package.
     const packageFiles = yield* fileSystem
-      .readFileString("/var/lib/dpkg/info/t3code.list")
+      .readFileString(`/var/lib/dpkg/info/${product.slug}.list`)
       .pipe(Effect.orElseSucceed(() => ""));
     const executableName = executable.slice(executable.lastIndexOf("/"));
     for (const file of packageFiles.split("\n")) {
@@ -555,7 +556,10 @@ export const make = Effect.gen(function* () {
 
   const officialFeed = Option.exists(
     appUpdateYmlConfig,
-    (feed) => feed.provider === "github" && feed.owner === "pingdotgg" && feed.repo === "t3code",
+    (feed) =>
+      feed.provider === "github" &&
+      feed.owner === product.updateRepository?.owner &&
+      feed.repo === product.updateRepository?.repo,
   );
   // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
   const userId = yield* HostProcess.UserId;

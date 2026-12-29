@@ -10,6 +10,7 @@
     "./tunnel": "./src/tunnel.ts"
   },
   "dependencies": {
+    "@editor/product": "workspace:*",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/shared": "workspace:*",
     "effect": "catalog:"

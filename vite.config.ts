@@ -1,3 +1,4 @@
+import { upstreamIdentity } from "./packages/product/src/testAlias.ts";
 import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
@@ -25,6 +26,7 @@ const TEST_CONFIG_PACKAGES = [
   "apps/server",
   "apps/web",
   "packages/client-runtime",
+  "packages/product",
 ];
 
 // `vp test run <file>` from the repo root hands each file to its package's
@@ -333,6 +335,7 @@ export default defineConfig({
     },
   },
   test: {
+    alias: [upstreamIdentity],
     ...testWorkerLimit(),
     environment: "node",
     // Fixture subprocesses must not inherit the outer task runner’s cache policy.

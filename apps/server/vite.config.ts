@@ -1,3 +1,4 @@
+import { upstreamIdentity } from "../../packages/product/src/testAlias.ts";
 import "vite-plus/test/config";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- tsdown embeds the server assets and Pi extension as source text.
 import * as NodeFS from "node:fs";
@@ -155,7 +156,12 @@ export default mergeConfig(
         ? ["src/bin.ts"]
         : packExecutable
           ? ["src/binMain.ts"]
-          : ["src/bin.ts", "src/claude-history-worker.ts", "src/server.ts"],
+          : [
+              "src/bin.ts",
+              "src/claude-history-worker.ts",
+              "src/server.ts",
+              "../../packages/video/src/renderWorker.ts",
+            ],
       outDir: packBootstrap ? "dist-exe" : packExecutable ? cliAssetDir : "dist",
       sourcemap: !packExecutable,
       // V8 keeps every loaded module's source resident.
@@ -229,6 +235,7 @@ export default mergeConfig(
       },
     },
     test: {
+      alias: [upstreamIdentity],
       // Parallel sqlite/git/worktree/orchestration tests introduce load-sensitive flakes.
       fileParallelism: false,
       sequence: { sequencer: WeightedShardSequencer },

@@ -1,3 +1,4 @@
+import { upstreamIdentity } from "../../packages/product/src/testAlias.ts";
 import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 
@@ -18,6 +19,7 @@ export default defineConfig({
     },
   },
   test: {
+    alias: [upstreamIdentity],
     ...testWorkerLimit(),
     environment: "node",
     include: ["src/**/*.test.ts", "stories/**/*.story.ts", "benchmarks/**/*.test.ts"],

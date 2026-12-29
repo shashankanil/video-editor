@@ -43,6 +43,7 @@
     "@effect/platform-node": "catalog:",
     "@effect/platform-node-shared": "catalog:",
     "@ff-labs/fff-node": "0.11.0",
+    "@hyperframes/producer": "0.10.80",
     "@muse-code/sdk": "1.4.6",
     "@t3tools/issue-tracker-jira": "workspace:*",
     "@t3tools/issue-tracker-linear": "workspace:*",
@@ -92,6 +93,8 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@editor/product": "workspace:*",
+    "@editor/video": "workspace:*",
     "@effect/graphql-generator": "catalog:",
     "@effect/vitest": "catalog:",
     "@handy-computer/models": "0.5.0",

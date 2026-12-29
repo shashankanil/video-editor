@@ -1,3 +1,4 @@
+import { product } from "@editor/product";
 import * as Option from "effect/Option";
 
 export type JoinPath = (first: string, ...segments: string[]) => string;
@@ -16,8 +17,16 @@ export function resolveDesktopBaseDir(input: {
   readonly t3Home: Option.Option<string>;
 }): string {
   const configured = normalizeConfiguredBaseDir(input.t3Home);
-  if (Option.isNone(configured)) return input.joinPath(input.homeDirectory, ".t3");
-  const baseDir = configured.value;
+  const ownDirectory = input.joinPath(input.homeDirectory, product.dataDirectory);
+  if (Option.isNone(configured)) return ownDirectory;
+  const baseDir = configured.value.replace(/(?<=.)[\\/]+$/u, "");
+  // Same guard as the server's resolveBaseDir against an inherited T3 Code home.
+  if (
+    product.foreignDataDirectory !== null &&
+    (baseDir === input.joinPath(input.homeDirectory, product.foreignDataDirectory) ||
+      baseDir === `~/${product.foreignDataDirectory}`)
+  )
+    return ownDirectory;
   // Same rule as the server's resolveBaseDir, or the two would keep their state in different folders.
   if (baseDir === "~") return input.homeDirectory;
   if (baseDir.startsWith("~/") || baseDir.startsWith("~\\")) {
