@@ -88,7 +88,7 @@ Most changes are one import and one replaced name.
 | `apps/server/src/server.ts`, `ws.ts`, `auth/RpcAuthorization.ts`, `observability/RpcInstrumentation.ts`, `packages/contracts/src/rpc.ts`, `packages/client-runtime/src/rpc/client.ts` | Serve the screens' calls                                                                    |
 | `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts` and its test                                                                                                             | Lets Claude use the read-only video tools without asking                                    |
 | `packages/shared/src/t3McpToolPresentation.ts`, `packages/client-runtime/src/t3ToolSummary.ts`                                                                                        | How the tools read in a thread. The summary is English only, so no translation file changes |
-| `apps/server/src/provider/agentContextBudget.json`, `evals/mcp-tool-use/run.ts`                                                                                                       | Upstream's list of tools and its size: 84,537 bytes, was 65,481                             |
+| `apps/server/src/provider/agentContextBudget.json`, `evals/mcp-tool-use/run.ts`                                                                                                       | Upstream's list of tools and its size: 84,610 bytes, was 65,481                             |
 
 ### Screens
 
@@ -106,6 +106,7 @@ Each of these is a hook, a slot or a label; what it shows lives in `apps/web/src
 | `sidebar/SidebarChrome.tsx`, `ui/standalone-page.tsx`                                                                                                                                                | Our name in place of the T3 wordmark                                                                                      |
 | `hooks/useHiddenNavigationEntries.ts`                                                                                                                                                                | Pull requests and Issues start hidden; Settings still shows them                                                          |
 | `chat/TimelineToolActivityIcon.tsx`, `packages/client-runtime/src/work-log/entryIcon.ts`, `apps/mobile` `thread-work-log.tsx` and `AppSymbol.android.tsx`, `apps/mobile-nitro` `Timeline.tsx`        | A film icon for the video tools                                                                                           |
+| `packages/client-runtime/src/operations/threadTitle.ts`                                                                                                                                              | Leaves a clip's internal id out of the title made from a first message                                                    |
 | `index.css`                                                                                                                                                                                          | Colours for proposed changes                                                                                              |
 
 ### Build
