@@ -1,3 +1,4 @@
+import { videoPathLabel } from "@t3tools/client-runtime/video";
 import "../../composer-markdown-math";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
@@ -102,7 +103,7 @@ function renderSegments(
             key={key}
             kind="mention"
             icon={<PierreEntryIcon pathValue={segment.path} kind="file" theme={props.theme} />}
-            label={fileDisplayName(segment.path)}
+            label={videoPathLabel(segment.path) ?? fileDisplayName(segment.path)}
           />
         );
       case "context-reference": {

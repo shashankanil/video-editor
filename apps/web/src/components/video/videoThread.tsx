@@ -72,18 +72,19 @@ export const useVideoSession = <Value,>(
 export function useVideoProject(
   environmentId: EnvironmentId | null,
   workspaceRoot: string | null,
-): ProjectView | null {
+): { readonly project: ProjectView | null; readonly lookAgain: () => void } {
   const found = useEnvironmentQuery(
     environmentId === null || workspaceRoot === null
       ? null
       : videoEnvironment.find({ environmentId, input: { cwd: workspaceRoot } }),
   );
   const directory = found.data?.[0]?.directory;
-  return useEnvironmentQuery(
+  const project = useEnvironmentQuery(
     environmentId === null || directory === undefined
       ? null
       : videoEnvironment.project({ environmentId, input: { directory } }),
   ).data;
+  return { project, lookAgain: found.refresh };
 }
 
 export function VideoThreadProvider(props: {
@@ -100,7 +101,7 @@ export function VideoThreadProvider(props: {
   readonly children: ReactNode;
 }) {
   const { environmentId, threadRef, workspaceRoot, startedTitle, canOperate } = props;
-  const project = useVideoProject(environmentId, workspaceRoot);
+  const { project, lookAgain } = useVideoProject(environmentId, workspaceRoot);
   const summary =
     project === null || threadRef === null ? null : cutOfThread(project.cuts, threadRef.threadId);
   const cut = useEnvironmentQuery(
@@ -146,6 +147,12 @@ export function VideoThreadProvider(props: {
     threadId,
     threadKey,
   ]);
+
+  const hasProject = project !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an agent can make the project on the server during a turn, and nothing announces that
+  useEffect(() => {
+    if (!hasProject && !props.working) lookAgain();
+  }, [hasProject, props.working, lookAgain]);
 
   const hasCut = cutId !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the video tabs in the persisted panel store once the server reports the thread's cut

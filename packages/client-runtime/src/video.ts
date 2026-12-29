@@ -189,10 +189,22 @@ export function parseVideoMention(mention: string): VideoMention | null {
   };
 }
 
+/** Imported files carry their id in front of the name they had. */
+const IMPORTED_FILE = /^media_[0-9a-f]+-/;
+
+/** What a chip for this path says when it is footage or a part of it; null for any other file. */
+export function videoPathLabel(path: string): string | null {
+  const mention = parseVideoMention(path);
+  if (mention !== null) return videoMentionLabel(mention);
+  return IMPORTED_FILE.test(path.slice(path.lastIndexOf("/") + 1))
+    ? videoMentionLabel({ path })
+    : null;
+}
+
 /** What a mention's chip says: `“we started here”` or `talk.mp4 0:12–0:15`. */
 export function videoMentionLabel(mention: VideoMention): string {
   if (mention.words !== undefined) return `“${mention.words}”`;
-  const name = mention.path.slice(mention.path.lastIndexOf("/") + 1);
+  const name = mention.path.slice(mention.path.lastIndexOf("/") + 1).replace(IMPORTED_FILE, "");
   return mention.range === undefined
     ? name
     : `${name} ${formatPosition(mention.range.in)}–${formatPosition(mention.range.out)}`;

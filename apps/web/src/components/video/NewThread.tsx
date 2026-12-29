@@ -70,7 +70,7 @@ function FootageCards({ video }: { readonly video: VideoThread }) {
                   className={cn("aspect-video rounded-lg", on ? null : "opacity-45")}
                 />
               )}
-              <span className="absolute end-1.5 top-1.5 grid size-5.5 place-items-center rounded-full bg-black/75 text-white">
+              <span className="absolute end-1.5 top-1.5 grid size-5.5 place-items-center rounded-full border border-white/25 bg-black/75 text-white">
                 {on ? <CheckIcon className="size-3.5" /> : <PlusIcon className="size-3.5" />}
               </span>
             </span>

@@ -377,8 +377,9 @@ import {
   buildComposerPromptHistoryEntries,
   type ComposerPromptHistory,
 } from "./chat/composerPromptHistory";
+import { videoEnvironment } from "~/state/video";
 import { NewThreadFootage, NewThreadStart, ThreadCutLabel } from "./video/NewThread";
-import { addOpeningFootage } from "./video/openingFootage";
+import { addOpeningFootage, openQuestionOf } from "./video/beforeSend";
 import { VideoThreadProvider } from "./video/videoThread";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
@@ -3773,6 +3774,7 @@ export default function ChatView(props: ChatViewProps) {
     });
   };
   const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
+  const answerVideoQuestion = useAtomCommand(videoEnvironment.answerQuestion);
   const onComposerSendStable = useStableCallback((...send: Parameters<typeof onSend>) => {
     if (isDraftHeroState) {
       addOpeningFootage({
@@ -3782,6 +3784,13 @@ export default function ChatView(props: ChatViewProps) {
         composerRef,
         prompt: promptRef.current,
       });
+    } else {
+      const words = promptRef.current.trim();
+      const open = openQuestionOf(environmentId, activeProjectCwd, threadId);
+      if (open !== null && words !== "" && !words.startsWith("/")) {
+        const { directory, questionId } = open;
+        void answerVideoQuestion({ environmentId, input: { directory, questionId, text: words } });
+      }
     }
     return onSend(...send);
   });

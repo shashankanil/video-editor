@@ -1,3 +1,4 @@
+import { videoPathLabel } from "@t3tools/client-runtime/video";
 import "../composer-markdown-math";
 import { useNativeFileDrag } from "../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
@@ -449,7 +450,7 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
         path={path}
         environmentId={actions.environmentId}
         cwd={actions.cwd}
-        label={fileDisplayName(path)}
+        label={videoPathLabel(path) ?? fileDisplayName(path)}
         theme={resolvedThemeFromDocument()}
       />
     </ContextChip>

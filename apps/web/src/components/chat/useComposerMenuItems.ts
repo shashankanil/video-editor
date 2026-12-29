@@ -1,3 +1,4 @@
+import { useVideoMentionItems } from "../video/mentions";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg, useGT, useMessages } from "gt-react";
 import {
@@ -226,10 +227,15 @@ export function useComposerMenuItems({
     machine: environmentMachines.get(identity.environmentId) ?? ("server" as const),
   }));
 
+  const videoMentionItems = useVideoMentionItems();
   const results = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
+        ...videoMentionItems({
+          query: pathTriggerQuery,
+          searchTarget: { environmentId, cwd: gitCwd, query: pathTriggerQuery.trim() },
+        }),
         ...matchComposerThreadItems(
           {
             shells: environmentThreadShells,

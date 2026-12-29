@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { useAtomRefresh } from "@effect/atom-react";
 import { T, useGT } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
@@ -49,6 +50,9 @@ export function AddFootageButton(props: {
   const primary = usePrimaryEnvironmentId();
   const create = useAtomCommand(videoEnvironment.create, { reportFailure: false });
   const importMedia = useAtomCommand(videoEnvironment.importMedia, { reportFailure: false });
+  const lookAgain = useAtomRefresh(
+    videoEnvironment.find({ environmentId, input: { cwd: workspaceRoot } }),
+  );
   const [adding, setAdding] = useState(0);
   const [asksPath, setAsksPath] = useState(false);
   const [path, setPath] = useState("");
@@ -70,7 +74,10 @@ export function AddFootageButton(props: {
     const inside = `${workspaceRoot.replace(/[/\\]+$/, "")}/${FOLDER}`;
     for (const directory of [workspaceRoot, inside]) {
       const made = await create({ environmentId, input: { directory, name, fps: FPS } });
-      if (made._tag === "Success") return directory;
+      if (made._tag === "Success") {
+        lookAgain();
+        return directory;
+      }
     }
     fail(gt`The video project was not made`, gt`Choose an empty folder for it.`);
     return null;

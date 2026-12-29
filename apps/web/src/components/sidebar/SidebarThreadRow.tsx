@@ -1,3 +1,5 @@
+import { SidebarCutLabel, sidebarCutStatus, useSidebarCut } from "../video/SidebarCut";
+import { CircleDotIcon } from "lucide-react";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -715,6 +717,7 @@ const TOP_STATUS_ICONS = {
   approval: ShieldAlertFilledIcon,
   failed: CircleAlertFilledIcon,
   done: CircleCheckFilledIcon,
+  review: CircleDotIcon,
   woke: AlarmClockFilledIcon,
 } as const;
 
@@ -848,7 +851,9 @@ export function resolveSidebarThreadStatus(
 }
 
 export function ThreadTopStatusLabel(props: {
-  topStatus: NonNullable<ReturnType<typeof resolveSidebarThreadStatus>["topStatus"]>;
+  topStatus: NonNullable<
+    ReturnType<typeof resolveSidebarThreadStatus>["topStatus"] | ReturnType<typeof sidebarCutStatus>
+  >;
   status: ThreadListStatus;
   thread: Pick<SidebarThreadSummary, "environmentId" | "latestRun" | "runtime">;
 }) {
@@ -1121,12 +1126,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
 
-  const { isUnread, status, isWoke, topStatus } = resolveSidebarThreadStatus(
-    thread,
-    lastVisitedAt,
-    props.wokeAt,
-    gt,
-  );
+  const {
+    isUnread,
+    status,
+    isWoke,
+    topStatus: threadStatus,
+  } = resolveSidebarThreadStatus(thread, lastVisitedAt, props.wokeAt, gt);
+  const cut = useSidebarCut({
+    environmentId: thread.environmentId,
+    workspaceRoot: props.project?.workspaceRoot ?? null,
+    threadId: thread.id,
+    live: leaseLiveStatus,
+  });
+  const topStatus =
+    sidebarCutStatus(cut, threadStatus === null || threadStatus.icon === "done", gt) ??
+    threadStatus;
   const shouldRecede = shouldRecedeThreadListRow({
     status,
     isUnread,
@@ -1695,6 +1709,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </span>
         );
       case "branch":
+        if (cut !== null) return <SidebarCutLabel cut={cut} />;
         if (!checkoutThread.branch && !worktreePath) return null;
         return token.form === "compact" ? (
           compactBranch

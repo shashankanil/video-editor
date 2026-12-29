@@ -3,7 +3,8 @@ import * as Schema from "effect/Schema";
 import { useLocalStorage } from "./useLocalStorage";
 
 const HiddenNavigationEntries = Schema.Array(Schema.Literals(OPTIONAL_NAVIGATION_ENTRIES));
-const DEFAULT_HIDDEN_ENTRIES: typeof HiddenNavigationEntries.Type = [];
+// They are about code; Settings brings them back.
+const DEFAULT_HIDDEN_ENTRIES: typeof HiddenNavigationEntries.Type = ["pullRequests", "issues"];
 
 export function useHiddenNavigationEntries() {
   return useLocalStorage(

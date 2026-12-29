@@ -16,6 +16,18 @@ export function useVideoQuestion(): QuestionView | null {
   return useVideoThread()?.cut?.question ?? null;
 }
 
+/** What to write in a video project's thread; null elsewhere. */
+export function useVideoPlaceholder(): string | null {
+  const gt = useGT();
+  const video = useVideoThread();
+  if (video === null) return null;
+  if (video.cut === null) return gt`Say what you want made from this footage`;
+  if (video.cut.question !== null) return gt`Or type your own answer`;
+  return video.working
+    ? gt`Steer the edit while it works`
+    : gt`Ask for a change, or @ a shot, time or words`;
+}
+
 /** T3's question panel, filled from the cut. Each answer says how long the film would be. */
 export function VideoQuestionPanel() {
   const video = useVideoThread();

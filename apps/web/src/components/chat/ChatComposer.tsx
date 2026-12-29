@@ -1,4 +1,5 @@
-import { useVideoQuestion, VideoQuestionPanel } from "../video/VideoQuestion";
+import { useOpenVideoMention } from "../video/mentions";
+import { useVideoPlaceholder, useVideoQuestion, VideoQuestionPanel } from "../video/VideoQuestion";
 import { createStore } from "zustand";
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
@@ -1066,7 +1067,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           },
         }
       : {}),
-    openMention: (path: string) => useRightPanelStore.getState().openFile(routeThreadRef, path),
+    openMention: (path: string) => {
+      if (!openVideoMention(path)) useRightPanelStore.getState().openFile(routeThreadRef, path);
+    },
     expandVideo: (fileId: string) => {
       const file = composerFiles.find((candidate) => candidate.id === fileId);
       if (file && isVideoAttachment(file)) {
@@ -1658,6 +1661,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const isChoiceOnlyPendingQuestion =
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
+  const videoPlaceholder = useVideoPlaceholder();
   const asksAboutCut = useVideoQuestion() !== null && pendingUserInputs.length === 0;
   const showComposerTopDrawer = pendingUserInputs.length > 0 || asksAboutCut;
   const showCollapsedMobilePromptRow = isComposerCollapsedMobile;
@@ -1872,6 +1876,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const saveComposerImageEditStable = useStableCallback(saveComposerImageEdit);
   // Stable after the callbacks it reads, so the compiler can cache the actions every chip reads.
   const expandImageStable = useStableCallback(expandComposerImage);
+  const openVideoMention = useOpenVideoMention();
   const composerContextActions = { ...composerContextActionsBase, expandImage: expandImageStable };
   const buildContextClipboardFragmentStable = useStableCallback(buildContextClipboardFragment);
   const {
@@ -5477,7 +5482,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? gt`Choose a project above to start a thread`
                             : showProviderUnavailable
                               ? gt`Enable a provider in Settings to send a message`
-                              : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
+                              : (offeredPromptSuggestion ??
+                                videoPlaceholder ??
+                                m(DEFAULT_COMPOSER_PLACEHOLDER))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (
