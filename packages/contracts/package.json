@@ -95,6 +95,7 @@
     "./wrapped": "./src/wrapped.ts"
   },
   "dependencies": {
+    "@editor/video-contract": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

@@ -2044,6 +2044,9 @@ importers:
 
   packages/contracts:
     dependencies:
+      '@editor/video-contract':
+        specifier: workspace:*
+        version: link:../video-contract
       effect:
         specifier: 4.2.2
         version: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
