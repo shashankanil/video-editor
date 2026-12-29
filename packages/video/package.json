@@ -1,0 +1,23 @@
+{
+  "name": "@editor/video",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./model": "./src/model.ts",
+    "./edit": "./src/edit.ts",
+    "./errors": "./src/errors.ts",
+    "./VideoEditor": "./src/VideoEditor.ts",
+    "./render-worker": "./src/renderWorker.ts"
+  },
+  "dependencies": {
+    "@hyperframes/producer": "0.10.80",
+    "@t3tools/shared": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}
