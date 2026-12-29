@@ -3,13 +3,12 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./model": "./src/model.ts",
     "./edit": "./src/edit.ts",
-    "./errors": "./src/errors.ts",
     "./VideoEditor": "./src/VideoEditor.ts",
     "./testing": "./src/testing.ts"
   },
   "dependencies": {
+    "@editor/video-contract": "workspace:*",
     "@hyperframes/producer": "0.10.80",
     "@t3tools/shared": "workspace:*",
     "effect": "catalog:"

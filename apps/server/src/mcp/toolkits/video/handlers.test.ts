@@ -1,7 +1,7 @@
 // The video tools through their real access declarations and the real VideoEditor, over real files.
 import * as VideoEditor from "@editor/video/VideoEditor";
-import type { Change } from "@editor/video/model";
 import { makeClip, mediaTools } from "@editor/video/testing";
+import type { Change } from "@editor/video-contract/project";
 import { assert, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -112,26 +112,27 @@ it.layer(layer)("video tools", (it) => {
       const { call, workspace } = yield* asThread("auto");
       const project = "film";
       yield* makeClip(path.join(workspace, "clip.mp4"), { color: "red", seconds: 3, tone: 440 });
-      yield* call("video_create_project", { project, name: "Film", width: 320, height: 180 });
+      yield* call("video_create_project", { project, name: "Film" });
       const media = yield* call("video_import_media", { project, file: "clip.mp4" });
       const shot = (out: number): ReadonlyArray<Change> => [
         { type: "add-shot", mediaId: media.id, in: 0, out },
       ];
-      const { proposals } = yield* call("video_propose", {
+      const { pending, cutId } = yield* call("video_propose", {
         project,
         proposals: [
           { summary: "Keep one second", changes: shot(1) },
-          { summary: "Keep three seconds", changes: shot(3) },
+          { summary: "Keep two seconds", changes: shot(2) },
         ],
       });
-      const [short, long] = proposals;
+      assert.notStrictEqual(cutId, "main");
+      const [short, long] = pending;
       const preview = yield* call("video_render", {
         project,
         kind: "preview",
         proposalIds: [long!.id],
       });
-      assert.strictEqual(preview.status, "done");
-      assert.approximately((preview as { duration: number }).duration, 3, 0.05);
+      assert.deepInclude(preview, { status: "done", width: 640, height: 360 });
+      assert.approximately((preview as { length: number }).length, 2, 0.05);
 
       yield* call("video_decide_proposal", { project, proposalId: short!.id, decision: "apply" });
       const cut = yield* call("video_decide_proposal", {
@@ -139,20 +140,51 @@ it.layer(layer)("video tools", (it) => {
         proposalId: long!.id,
         decision: "reject",
       });
-      assert.deepStrictEqual([cut.shots.length, cut.pending.length, cut.duration], [1, 0, 1]);
+      assert.deepStrictEqual([cut.content.shots.length, cut.pending.length, cut.length], [1, 0, 1]);
+      const main = yield* call("video_read_cut", { project, cutId: "main" });
+      assert.strictEqual(main.length, 0);
 
-      const shotId = cut.shots[0]!.item.id;
+      const shotId = cut.content.shots[0]!.id;
+      const asked = yield* call("video_ask", {
+        project,
+        header: "Shape",
+        text: "Which part?",
+        options: [
+          {
+            label: "First half",
+            detail: "",
+            changes: [{ type: "update-shot", shotId, set: { out: 0.5 } }],
+          },
+          { label: "All of it", detail: "", changes: [] },
+        ],
+      });
+      assert.deepStrictEqual(
+        asked.options.map(({ length }) => length),
+        [0.5, 1],
+      );
+      const review = yield* call("video_compare", { project, against: "footage" });
+      assert.deepStrictEqual(
+        review.changes.map(({ kind, lengthDelta }) => [kind, lengthDelta]),
+        [["footage-removed", -2]],
+      );
+
       yield* call("video_lock_shot", { project, shotId });
       const refused = yield* call("video_propose", {
         project,
         proposals: [{ summary: "Drop it", changes: [{ type: "remove-shot", shotId }] }],
+        apply: true,
       });
       assert.include(refused.message, "shot_locked");
       assert.include((yield* call("video_undo", { project })).message, "shot_locked");
 
-      const file = yield* call("video_render", { project, kind: "export" });
-      assert.deepInclude(file, { status: "done", hasAudio: true, width: 320, height: 180 });
-      assert.approximately((file as { duration: number }).duration, 1, 0.05);
+      const file = yield* call("video_render", {
+        project,
+        kind: "export",
+        aspect: "9:16",
+        resolution: 360,
+      });
+      assert.deepInclude(file, { status: "done", width: 360, height: 640 });
+      assert.approximately((file as { length: number }).length, 1, 0.05);
     }).pipe(Effect.scoped),
   );
 });

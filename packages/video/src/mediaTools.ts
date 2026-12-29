@@ -1,4 +1,6 @@
 /** ffprobe and the render process. */
+import type { Media } from "@editor/video-contract/project";
+import { VideoEditorError } from "@editor/video-contract/rpc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
@@ -7,8 +9,6 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { VideoEditorError } from "./errors.ts";
-import type { Media } from "./model.ts";
 import type { RenderRequest } from "./renderWorker.ts";
 
 const Probe = Schema.fromJsonString(
@@ -105,6 +105,91 @@ export const probe = Effect.fn("VideoEditor.probe")(function* (file: string) {
     ...(sound?.codec_name === undefined ? {} : { audioCodec: sound.codec_name }),
   };
   return facts;
+});
+
+/** Runs ffmpeg and hands its output to `consume`. */
+const ffmpeg = Effect.fnUntraced(function* (
+  args: ReadonlyArray<string>,
+  consume: (chunk: Uint8Array) => void,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const env = yield* HostProcess.Environment;
+  const missing = missingTool("ffmpeg", "HYPERFRAMES_FFMPEG_PATH");
+  const child = yield* spawner
+    .spawn(
+      ChildProcess.make(
+        env.HYPERFRAMES_FFMPEG_PATH || "ffmpeg",
+        ["-v", "error", "-nostdin", "-y", ...args],
+        { env, stdin: "ignore", stderr: "ignore" },
+      ),
+    )
+    .pipe(Effect.mapError(() => missing));
+  const [, code] = yield* Effect.all(
+    [
+      child.stdout.pipe(Stream.runForEach((chunk) => Effect.sync(() => consume(chunk)))),
+      child.exitCode,
+    ],
+    { concurrency: 2 },
+  ).pipe(Effect.mapError(() => missing));
+  if (code !== 0)
+    return yield* new VideoEditorError({
+      code: "invalid_media",
+      message: "ffmpeg could not read this part of the file.",
+    });
+}, Effect.scoped);
+
+/** Writes the picture at `at` seconds as a JPEG, 360 pixels high. */
+export const frame = (source: string, at: number, target: string) =>
+  ffmpeg(
+    [
+      "-ss",
+      String(at),
+      "-i",
+      `file:${source}`,
+      "-frames:v",
+      "1",
+      "-vf",
+      "scale=-2:360",
+      "-q:v",
+      "4",
+      "-f",
+      "image2",
+      "-update",
+      "1",
+      `file:${target}`,
+    ],
+    () => {},
+  );
+
+export const PEAKS_PER_SECOND = 20;
+const PEAK_RATE = 8_000;
+
+/** The loudest sample of every twentieth of a second, from 0 to 1. */
+export const peaks = Effect.fn("VideoEditor.peaks")(function* (source: string) {
+  const window = PEAK_RATE / PEAKS_PER_SECOND;
+  const values: Array<number> = [];
+  let [loudest, count] = [0, 0];
+  let low: number | undefined;
+  yield* ffmpeg(
+    ["-i", `file:${source}`, "-vn", "-ac", "1", "-ar", String(PEAK_RATE), "-f", "s16le", "pipe:1"],
+    (chunk) => {
+      for (const byte of chunk) {
+        // A sample's two bytes can arrive in different chunks.
+        if (low === undefined) {
+          low = byte;
+          continue;
+        }
+        const sample = ((((byte << 8) | low) << 16) >> 16) / 32_768;
+        low = undefined;
+        loudest = Math.max(loudest, Math.abs(sample));
+        if (++count === window) {
+          values.push(Math.round(loudest * 1_000) / 1_000);
+          [loudest, count] = [0, 0];
+        }
+      }
+    },
+  );
+  return values;
 });
 
 export const render = Effect.fn("VideoEditor.render")(function* (
