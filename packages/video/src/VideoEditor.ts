@@ -156,6 +156,8 @@ export class VideoEditor extends Context.Service<
       by: Author,
       proposals: ReadonlyArray<NewProposal>,
     ) => Operation<ReadonlyArray<Proposal>>;
+    /** Every proposal made for the cut, decided ones included. Oldest first. */
+    readonly proposals: (directory: string, cutId: string) => Operation<ReadonlyArray<Proposal>>;
     readonly decideProposal: (
       directory: string,
       proposalId: string,
@@ -489,13 +491,15 @@ export const make = Effect.gen(function* () {
       Effect.map(({ next }) => next),
     );
 
-  const pendingProposals = (directory: string) =>
+  const allProposals = (directory: string) =>
     readAll(directory, "proposals", readProposal).pipe(
       Effect.map((all) =>
-        all
-          .filter(({ status }) => status === "pending")
-          .toSorted((left, right) => left.at.localeCompare(right.at) || left.order - right.order),
+        all.toSorted((left, right) => left.at.localeCompare(right.at) || left.order - right.order),
       ),
+    );
+  const pendingProposals = (directory: string) =>
+    allProposals(directory).pipe(
+      Effect.map((all) => all.filter(({ status }) => status === "pending")),
     );
   const openQuestions = (directory: string) =>
     readAll(directory, "questions", readQuestion).pipe(
@@ -1600,6 +1604,11 @@ export const make = Effect.gen(function* () {
       })),
     ),
     propose: serial(propose),
+    proposals: steady((directory, cutId: string) =>
+      allProposals(directory).pipe(
+        Effect.map((all) => all.filter((proposal) => proposal.cutId === cutId)),
+      ),
+    ),
     decideProposal: serial(decideProposal),
     ask: serial(ask),
     answerQuestion: serial(answerQuestion),

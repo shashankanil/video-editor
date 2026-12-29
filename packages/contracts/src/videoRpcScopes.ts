@@ -13,6 +13,7 @@ export const VIDEO_READ_RPC_SCOPES = {
   "video.peaks": AuthFilesystemReadScope,
   "video.readCut": AuthFilesystemReadScope,
   "video.versions": AuthFilesystemReadScope,
+  "video.proposals": AuthFilesystemReadScope,
   "video.compare": AuthFilesystemReadScope,
   "video.composition": AuthFilesystemReadScope,
 } as const satisfies Record<`video.${string}`, AuthEnvironmentScope>;

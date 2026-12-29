@@ -41,7 +41,12 @@ export function createVideoEnvironmentAtoms<R, E>(
   };
   /** Reads again whenever the project changes, and keeps the last answer until the next one. */
   const following = <
-    Tag extends "video.readCut" | "video.compare" | "video.versions" | "video.readFootage",
+    Tag extends
+      | "video.readCut"
+      | "video.compare"
+      | "video.versions"
+      | "video.proposals"
+      | "video.readFootage",
   >(
     tag: Tag,
   ) =>
@@ -73,6 +78,7 @@ export function createVideoEnvironmentAtoms<R, E>(
     cut: following("video.readCut"),
     comparison: following("video.compare"),
     versions: following("video.versions"),
+    proposals: following("video.proposals"),
     footage: following("video.readFootage"),
     frame: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:video.frame",

@@ -5,7 +5,7 @@
 import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 
-import { Against, Change, Footage, FrameRate, Id, Media, Seconds } from "./project.ts";
+import { Against, Change, Footage, FrameRate, Id, Media, Proposal, Seconds } from "./project.ts";
 import {
   Comparison,
   CutView,
@@ -140,6 +140,8 @@ export const videoRpcs = <AuthorizationError extends Schema.Top>(
       error,
     }),
 
+    /** Every proposal made for the cut, decided ones included. Oldest first. */
+    Rpc.make("video.proposals", { payload: cut, success: Schema.Array(Proposal), error }),
     Rpc.make("video.decideProposal", {
       payload: {
         directory,

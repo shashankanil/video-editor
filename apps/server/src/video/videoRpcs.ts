@@ -6,6 +6,7 @@ import type { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import { VIDEO_READ_RPC_SCOPES, VIDEO_WRITE_RPC_SCOPES } from "@t3tools/contracts/videoRpcScopes";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 
@@ -21,6 +22,8 @@ export const VIDEO_RPC_SCOPES = {
 export const videoHandlers = Effect.gen(function* () {
   const editor = yield* VideoEditor.VideoEditor;
   const path = yield* Path.Path;
+  /** A strip of film asks for dozens of stills at once, and each new one starts ffmpeg. */
+  const stills = yield* Semaphore.make(3);
   /** The server's own working directory means nothing to a client. */
   const absolute = (directory: string) =>
     path.isAbsolute(directory)
@@ -49,7 +52,10 @@ export const videoHandlers = Effect.gen(function* () {
       at(directory, (folder) => editor.readFootage(folder, mediaId)),
     "video.frame": ({ directory, mediaId, at: time }) =>
       at(directory, (folder) =>
-        Effect.map(editor.frame(folder, mediaId, time), (file) => ({ path: file })),
+        editor.frame(folder, mediaId, time).pipe(
+          stills.withPermits(1),
+          Effect.map((file) => ({ path: file })),
+        ),
       ),
     "video.peaks": ({ directory, mediaId }) =>
       at(directory, (folder) =>
@@ -82,6 +88,8 @@ export const videoHandlers = Effect.gen(function* () {
       at(directory, (folder) => editor.restoreVersion(folder, cutId, version, USER)),
     "video.nameVersion": ({ directory, cutId, version, label }) =>
       at(directory, (folder) => editor.nameVersion(folder, cutId, version, label)),
+    "video.proposals": ({ directory, cutId }) =>
+      at(directory, (folder) => editor.proposals(folder, cutId)),
     "video.decideProposal": ({ directory, proposalId, accept, feedback }) =>
       at(directory, (folder) => editor.decideProposal(folder, proposalId, USER, accept, feedback)),
     "video.compare": ({ directory, cutId, against }) =>
