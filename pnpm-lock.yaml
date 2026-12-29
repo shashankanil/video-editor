@@ -1448,6 +1448,9 @@ importers:
       '@editor/product':
         specifier: workspace:*
         version: link:../../packages/product
+      '@editor/video-contract':
+        specifier: workspace:*
+        version: link:../../packages/video-contract
       '@effect/atom-react':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))(react@19.3.0)(scheduler@0.28.0)
@@ -1899,6 +1902,9 @@ importers:
 
   packages/client-runtime:
     dependencies:
+      '@editor/video-contract':
+        specifier: workspace:*
+        version: link:../video-contract
       '@pierre/diffs':
         specifier: 1.7.0-beta.4
         version: 1.7.0-beta.4(patch_hash=21a4f72f70993a93812c8a2b4f53f6a0bf983fe04a35d599a445931e58833929)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -2041,6 +2047,9 @@ importers:
 
   packages/contracts:
     dependencies:
+      '@editor/video-contract':
+        specifier: workspace:*
+        version: link:../video-contract
       effect:
         specifier: 4.2.2
         version: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)

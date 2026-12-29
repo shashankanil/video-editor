@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./state/video": "./src/state/video.ts",
+    "./video": "./src/video.ts",
     "./thread-message-jump": "./src/threadMessageJump.ts",
     "./html-render-citation": "./src/htmlRenderCitation.ts",
     "./access-matrix": "./src/accessMatrix.ts",
@@ -321,6 +323,7 @@
     "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts"
   },
   "dependencies": {
+    "@editor/video-contract": "workspace:*",
     "@pierre/diffs": "catalog:",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/issue-tracker-linear": "workspace:*",

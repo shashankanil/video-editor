@@ -23,6 +23,7 @@
     "./chatAttachment": "./src/chatAttachment.ts",
     "./checkpointDiff": "./src/checkpointDiff.ts",
     "./clientRpcPermissions": "./src/clientRpcPermissions.ts",
+    "./videoRpcScopes": "./src/videoRpcScopes.ts",
     "./composerContext": "./src/composerContext.ts",
     "./composerContextClipboard": "./src/composerContextClipboard.ts",
     "./desktopAppActivation": "./src/desktopAppActivation.ts",
@@ -95,6 +96,7 @@
     "./wrapped": "./src/wrapped.ts"
   },
   "dependencies": {
+    "@editor/video-contract": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {
