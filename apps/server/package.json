@@ -95,6 +95,7 @@
   "devDependencies": {
     "@editor/product": "workspace:*",
     "@editor/video": "workspace:*",
+    "@editor/video-contract": "workspace:*",
     "@effect/graphql-generator": "catalog:",
     "@effect/vitest": "catalog:",
     "@handy-computer/models": "0.5.0",

@@ -1334,6 +1334,9 @@ importers:
       '@editor/video':
         specifier: workspace:*
         version: link:../../packages/video
+      '@editor/video-contract':
+        specifier: workspace:*
+        version: link:../../packages/video-contract
       '@effect/graphql-generator':
         specifier: 'catalog:'
         version: 4.2.0(@effect/platform-node@4.2.0(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))(redis@6.2.1))(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))
@@ -3186,6 +3189,9 @@ importers:
 
   packages/video:
     dependencies:
+      '@editor/video-contract':
+        specifier: workspace:*
+        version: link:../video-contract
       '@hyperframes/producer':
         specifier: 0.10.80
         version: 0.10.80(@types/node@24.12.4)(yauzl@3.4.0)

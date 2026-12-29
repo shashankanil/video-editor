@@ -1,5 +1,18 @@
 import * as VideoEditor from "@editor/video/VideoEditor";
-import { AudioClip, Caption, Change, Lock, Media, Shot, Title } from "@editor/video/model";
+import {
+  Against,
+  Aspect,
+  Change,
+  CutContent,
+  Footage,
+  Lock,
+  Media,
+  Moment,
+  Question,
+  Resolution,
+  Word,
+} from "@editor/video-contract/project";
+import { ReviewItem, Timeline } from "@editor/video-contract/views";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -28,30 +41,31 @@ const shared = {
 const project = Schema.String.annotate({
   description: "Video project folder, absolute or relative to your workspace.",
 });
-const placement = { start: Schema.Number, duration: Schema.Number };
-const Placed = <Fields extends Schema.Struct.Fields>(item: Schema.Struct<Fields>) =>
-  Schema.Struct({ item, ...placement });
+const Summary = Schema.String.annotate({ description: "What the user sees, in a few words." });
+const Reason = Schema.optionalKey(
+  Schema.String.annotate({ description: "Why, in one short sentence the user sees." }),
+);
 
 const PendingProposal = Schema.Struct({
   id: Schema.String,
   summary: Schema.String,
-  changes: Schema.Array(Change),
+  /** The film's length once accepted; null when it no longer fits the cut. */
+  length: Schema.NullOr(Schema.Number),
 });
 
 const CutResult = Schema.Struct({
+  cutId: Schema.String,
   name: Schema.String,
   version: Schema.Int,
-  width: Schema.Int,
-  height: Schema.Int,
+  length: Schema.Number,
   fps: Schema.Number,
-  duration: Schema.Number,
   media: Schema.Array(Media),
-  shots: Schema.Array(Schema.Struct({ item: Shot, ...placement, locked: Schema.Boolean })),
-  captions: Schema.Array(Placed(Caption)),
-  titles: Schema.Array(Placed(Title)),
-  audio: Schema.Array(Placed(AudioClip)),
+  content: CutContent,
+  timeline: Timeline,
   locks: Schema.Array(Lock),
   pending: Schema.Array(PendingProposal),
+  openQuestion: Schema.NullOr(Schema.String),
+  otherCuts: Schema.Array(Schema.Struct({ cutId: Schema.String, name: Schema.String })),
 });
 
 const MediaFacts = Schema.Struct({
@@ -67,15 +81,13 @@ const MediaFacts = Schema.Struct({
 
 const CreateTool = Tool.make("video_create_project", {
   ...shared,
-  description: "Create a video project in a new or empty folder. Defaults to 1920x1080 at 30 fps.",
+  description: "Create a video project in a new or empty folder.",
   parameters: Schema.Struct({
     project,
     name: Schema.String,
-    width: Schema.optionalKey(Schema.Int),
-    height: Schema.optionalKey(Schema.Int),
-    fps: Schema.optionalKey(Schema.Int),
+    fps: Schema.optionalKey(Schema.Int.annotate({ description: "Defaults to 30." })),
   }),
-  success: CutResult,
+  success: Schema.Struct({ project: Schema.String, name: Schema.String }),
 })
   .annotate(Tool.Title, "Create a video project")
   .annotate(Tool.Destructive, false)
@@ -95,8 +107,7 @@ const InspectTool = Tool.make("video_inspect_media", {
 
 const ImportTool = Tool.make("video_import_media", {
   ...shared,
-  description:
-    "Copy a video, sound or picture into the project. Returns its mediaId. The cut does not change.",
+  description: "Copy a video, sound or picture into the project. Returns its media id.",
   parameters: Schema.Struct({ project, file: Schema.String }),
   success: Media,
 })
@@ -104,11 +115,50 @@ const ImportTool = Tool.make("video_import_media", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const ReadFootageTool = Tool.make("video_read_footage", {
+  ...shared,
+  description: "Read what is said and seen in a media file, or in part of it.",
+  parameters: Schema.Struct({
+    project,
+    mediaId: Schema.String,
+    in: Schema.optionalKey(Schema.Number),
+    out: Schema.optionalKey(Schema.Number),
+  }),
+  success: Footage,
+})
+  .annotate(Tool.Title, "Read the transcript")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const DescribeFootageTool = Tool.make("video_describe_footage", {
+  ...shared,
+  description:
+    "Save a transcript with word times, or described moments, for a media file. Each replaces what was saved before. The user searches these and selects words to cut.",
+  parameters: Schema.Struct({
+    project,
+    mediaId: Schema.String,
+    words: Schema.optionalKey(Schema.Array(Word)),
+    moments: Schema.optionalKey(Schema.Array(Moment)),
+  }),
+  success: Schema.Struct({ words: Schema.Int, moments: Schema.Int }),
+})
+  .annotate(Tool.Title, "Describe footage")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 const ReadTool = Tool.make("video_read_cut", {
   ...shared,
   description:
-    "Read the current cut: media, shots in play order, captions, titles, audio, locks and pending proposals. Times are seconds. `in`/`out` are positions in the source file; the outer `start`/`duration` are on the timeline.",
-  parameters: Schema.Struct({ project }),
+    "Read a cut: media, content, where everything lands, locks and pending proposals. Your thread has its own cut, started from Main; you cannot change Main or other cuts. Times are seconds: `in`/`out` in the source file, `start`/`length` in the film.",
+  parameters: Schema.Struct({
+    project,
+    cutId: Schema.optionalKey(
+      Schema.String.annotate({ description: "`main` or another cut. Leave out for yours." }),
+    ),
+  }),
   success: CutResult,
 })
   .annotate(Tool.Title, "Read the cut")
@@ -120,17 +170,18 @@ const ReadTool = Tool.make("video_read_cut", {
 const ProposeTool = Tool.make("video_propose", {
   ...shared,
   description:
-    "Suggest edits for the user to review. Nothing changes until a proposal is applied. Make one proposal per decision: each is checked against the current cut alone and applied or rejected alone, so put changes that need each other in one proposal. Changes to a locked shot are refused.",
+    "Edit your cut. Each proposal is one decision and is accepted or rejected alone, so put changes that need each other in one. By default they wait for the user and nothing changes. With `apply` they go into your cut at once, in order, each building on the last, and the user reviews them there. Changes to a locked shot are refused.",
   parameters: Schema.Struct({
     project,
     proposals: Schema.Array(
-      Schema.Struct({
-        summary: Schema.String.annotate({ description: "What the user sees." }),
-        changes: Schema.Array(Change),
-      }),
+      Schema.Struct({ summary: Summary, reason: Reason, changes: Schema.Array(Change) }),
     ).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+    apply: Schema.optionalKey(Schema.Boolean),
+    versionName: Schema.optionalKey(
+      Schema.String.annotate({ description: "With `apply`, names the result, as in “First cut”." }),
+    ),
   }),
-  success: Schema.Struct({ proposals: Schema.Array(PendingProposal) }),
+  success: CutResult,
 })
   .annotate(Tool.Title, "Propose video edits")
   .annotate(Tool.Destructive, false)
@@ -152,9 +203,64 @@ const DecideTool = Tool.make("video_decide_proposal", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const CompareTool = Tool.make("video_compare", {
+  ...shared,
+  description:
+    "List what your cut changed, with the user's verdict on each: compared with `main`, another cut's id, or `footage`, the original footage. Do not bring back what the user rejected.",
+  parameters: Schema.Struct({ project, against: Against }),
+  success: Schema.Struct({
+    baseLength: Schema.Number,
+    length: Schema.Number,
+    changes: Schema.Array(
+      Schema.Struct({
+        id: ReviewItem.fields.id,
+        kind: ReviewItem.fields.kind,
+        title: ReviewItem.fields.title,
+        shotId: ReviewItem.fields.shotId,
+        footage: ReviewItem.fields.footage,
+        lengthDelta: ReviewItem.fields.lengthDelta,
+        state: ReviewItem.fields.state,
+      }),
+    ),
+  }),
+})
+  .annotate(Tool.Title, "Compare cuts")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const AskTool = Tool.make("video_ask", {
+  ...shared,
+  description:
+    "Leave a choice about your cut to the user, who sees how long the film gets with each option. The chosen option's changes are applied for you. End your turn after asking; the answer arrives as a message.",
+  parameters: Schema.Struct({
+    project,
+    header: Schema.String.annotate({ description: "Two or three words." }),
+    text: Schema.String,
+    footage: Question.fields.footage,
+    options: Schema.Array(
+      Schema.Struct({
+        label: Schema.String,
+        detail: Schema.String,
+        changes: Schema.Array(Change).annotate({ description: "Empty keeps the cut as it is." }),
+      }),
+    ).check(Schema.isMinLength(2), Schema.isMaxLength(5)),
+  }),
+  success: Schema.Struct({
+    questionId: Schema.String,
+    options: Schema.Array(
+      Schema.Struct({ label: Schema.String, length: Schema.NullOr(Schema.Number) }),
+    ),
+  }),
+})
+  .annotate(Tool.Title, "Ask about the cut")
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 const UndoTool = Tool.make("video_undo", {
   ...shared,
-  description: "Undo the last change to the cut, or with `redo` bring back the last one undone.",
+  description: "Undo the last change to your cut, or with `redo` bring back the last one undone.",
   parameters: Schema.Struct({ project, redo: Schema.optionalKey(Schema.Boolean) }),
   success: CutResult,
 })
@@ -165,7 +271,7 @@ const UndoTool = Tool.make("video_undo", {
 const LockTool = Tool.make("video_lock_shot", {
   ...shared,
   description:
-    "Lock a shot the user is happy with. Every later change to it, or to what sits on it, is refused. Only the user can unlock it.",
+    "Lock a shot in your cut that the user is happy with. Every later change to it, or to what sits on it, is refused. Only the user can unlock it.",
   parameters: Schema.Struct({
     project,
     shotId: Schema.String,
@@ -181,12 +287,21 @@ const LockTool = Tool.make("video_lock_shot", {
 const RenderTool = Tool.make("video_render", {
   ...shared,
   description:
-    "Render the cut to an MP4. `preview` is quick and can show pending proposals as if applied; `export` is full quality. A long render returns `running`: call again with the same input to keep waiting.",
+    "Render your cut to an MP4. `preview` is quick and can show pending proposals as if applied; `export` is full quality. A long render returns `running`: call again with the same input to keep waiting.",
   parameters: Schema.Struct({
     project,
     kind: Schema.Literals(["preview", "export"]),
     proposalIds: Schema.optionalKey(
       Schema.Array(Schema.String).annotate({ description: "For `preview` only." }),
+    ),
+    aspect: Schema.optionalKey(
+      Aspect.annotate({ description: "For `export`. Defaults to the cut's own shape." }),
+    ),
+    resolution: Schema.optionalKey(
+      Resolution.annotate({ description: "For `export`: the short side. Defaults to 1080." }),
+    ),
+    captions: Schema.optionalKey(
+      Schema.Boolean.annotate({ description: "For `export`. Defaults to true." }),
     ),
   }),
   success: Schema.Union([
@@ -199,8 +314,10 @@ const RenderTool = Tool.make("video_render", {
       status: Schema.Literal("done"),
       path: Schema.String,
       version: Schema.Int,
+      width: Schema.Int,
+      height: Schema.Int,
+      length: Schema.Number,
       warnings: Schema.Array(Schema.String),
-      ...MediaFacts.fields,
     }),
   ]),
 })
@@ -213,9 +330,13 @@ export const VideoToolkit = Toolkit.make(
   CreateTool,
   InspectTool,
   ImportTool,
+  ReadFootageTool,
+  DescribeFootageTool,
   ReadTool,
   ProposeTool,
   DecideTool,
+  CompareTool,
+  AskTool,
   UndoTool,
   LockTool,
   RenderTool,
