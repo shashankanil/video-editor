@@ -2,11 +2,8 @@
 import * as VideoEditor from "@editor/video/VideoEditor";
 import { VideoEditorError, type videoRpcs } from "@editor/video-contract/rpc";
 import { PEAKS_PER_SECOND } from "@editor/video/mediaTools";
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationOperateScope,
-  type EnvironmentAuthorizationError,
-} from "@t3tools/contracts/auth";
+import type { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import { VIDEO_READ_RPC_SCOPES, VIDEO_WRITE_RPC_SCOPES } from "@t3tools/contracts/videoRpcScopes";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
@@ -17,31 +14,8 @@ type VideoRpc = ReturnType<typeof videoRpcs<typeof EnvironmentAuthorizationError
 const USER = { kind: "user" } as const;
 
 export const VIDEO_RPC_SCOPES = {
-  "video.find": AuthFilesystemReadScope,
-  "video.watch": AuthFilesystemReadScope,
-  "video.readFootage": AuthFilesystemReadScope,
-  "video.frame": AuthFilesystemReadScope,
-  "video.peaks": AuthFilesystemReadScope,
-  "video.readCut": AuthFilesystemReadScope,
-  "video.versions": AuthFilesystemReadScope,
-  "video.compare": AuthFilesystemReadScope,
-  "video.composition": AuthFilesystemReadScope,
-  "video.create": AuthOrchestrationOperateScope,
-  "video.importMedia": AuthOrchestrationOperateScope,
-  "video.openCut": AuthOrchestrationOperateScope,
-  "video.renameCut": AuthOrchestrationOperateScope,
-  "video.edit": AuthOrchestrationOperateScope,
-  "video.undo": AuthOrchestrationOperateScope,
-  "video.redo": AuthOrchestrationOperateScope,
-  "video.setLock": AuthOrchestrationOperateScope,
-  "video.bringIntoMain": AuthOrchestrationOperateScope,
-  "video.restoreVersion": AuthOrchestrationOperateScope,
-  "video.nameVersion": AuthOrchestrationOperateScope,
-  "video.decideProposal": AuthOrchestrationOperateScope,
-  "video.decideChanges": AuthOrchestrationOperateScope,
-  "video.answerQuestion": AuthOrchestrationOperateScope,
-  "video.startRender": AuthOrchestrationOperateScope,
-  "video.cancelRender": AuthOrchestrationOperateScope,
+  ...VIDEO_READ_RPC_SCOPES,
+  ...VIDEO_WRITE_RPC_SCOPES,
 } as const satisfies Record<VideoRpc["_tag"], string>;
 
 export const videoHandlers = Effect.gen(function* () {
