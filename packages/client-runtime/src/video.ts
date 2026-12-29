@@ -1,6 +1,19 @@
 /** Rules the video screens share: lengths, where a moment of the film comes from, and mentions. */
-import type { Change, CutContent, Footage, Shot, Word } from "@editor/video-contract/project";
-import type { CutSummary, CutView, Timeline } from "@editor/video-contract/views";
+import type {
+  Change,
+  CutContent,
+  Footage,
+  Proposal,
+  Shot,
+  Word,
+} from "@editor/video-contract/project";
+import type {
+  CutSummary,
+  CutView,
+  RenderJob,
+  Timeline,
+  VersionView,
+} from "@editor/video-contract/views";
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
@@ -215,6 +228,91 @@ export function cutNameFromTitle(title: string): string {
     .split(" ")
     .slice(0, 4);
   return words.join("-").slice(0, 40) || "new-cut";
+}
+
+// ── Cards in the conversation ─────────────────────────────────
+
+/** Something the project knows that belongs beside the messages. `ref` names it in the project. */
+export interface VideoCard {
+  readonly type: "cut" | "proposal" | "render" | "main";
+  readonly ref: string;
+  readonly at: string;
+  /** The newest cut card, which shows the cut as it is now. Older ones are history. */
+  readonly live: boolean;
+}
+
+/** Everything a thread's cut did, oldest first. */
+export function videoCardsOf(input: {
+  readonly cut: Pick<CutSummary, "id" | "inMain">;
+  readonly mainId: string;
+  /** Newest first, as the server lists them. */
+  readonly versions: ReadonlyArray<Pick<VersionView, "id" | "at" | "by">>;
+  readonly mainVersions: ReadonlyArray<Pick<VersionView, "id" | "at" | "broughtIn">>;
+  readonly proposals: ReadonlyArray<Pick<Proposal, "id" | "at">>;
+  readonly jobs: ReadonlyArray<Pick<RenderJob, "id" | "startedAt" | "request">>;
+}): ReadonlyArray<VideoCard> {
+  const { cut } = input;
+  const card = (type: VideoCard["type"], ref: string | number, at: string): VideoCard => ({
+    type,
+    ref: String(ref),
+    at,
+    live: false,
+  });
+  return [
+    ...input.versions
+      .filter(({ by }) => by.kind === "agent")
+      .map(({ id, at }) => card("cut", id, at)),
+    ...input.proposals.map(({ id, at }) => card("proposal", id, at)),
+    ...input.jobs
+      .filter(
+        ({ request }) =>
+          request.kind === "export" &&
+          (request.cutId === cut.id || (cut.inMain && request.cutId === input.mainId)),
+      )
+      .map(({ id, startedAt }) => card("render", id, startedAt)),
+    ...input.mainVersions
+      .filter(({ broughtIn }) => broughtIn?.cutId === cut.id)
+      .map(({ id, at }) => card("main", id, at)),
+  ].sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
+}
+
+/**
+ * Where the cards go: after everything that answers the user message they follow. Between two user
+ * messages only the last cut is shown, and none while the agent still works on it.
+ */
+export function placeVideoCards(input: {
+  /** When each user message was sent, in order. */
+  readonly messagesAt: ReadonlyArray<string>;
+  readonly cards: ReadonlyArray<VideoCard>;
+  readonly working: boolean;
+}): ReadonlyMap<number, ReadonlyArray<VideoCard>> {
+  const sentAt = input.messagesAt.map((at) => Date.parse(at));
+  const last = sentAt.length - 1;
+  const placed = new Map<number, Array<VideoCard>>();
+  for (const card of input.cards) {
+    const at = Date.parse(card.at);
+    let segment = last;
+    while (segment >= 0 && sentAt[segment]! > at) segment -= 1;
+    if (segment < 0 || (card.type === "cut" && input.working && segment === last)) continue;
+    const others = (placed.get(segment) ?? []).filter(
+      ({ type }) => card.type !== "cut" || type !== "cut",
+    );
+    placed.set(segment, [...others, card]);
+  }
+  const newest = Math.max(
+    -1,
+    ...[...placed]
+      .filter(([, cards]) => cards.some(({ type }) => type === "cut"))
+      .map(([at]) => at),
+  );
+  return new Map(
+    [...placed].map(([segment, cards]) => [
+      segment,
+      cards.map((card) =>
+        card.type === "cut" && segment === newest ? { ...card, live: true } : card,
+      ),
+    ]),
+  );
 }
 
 // ── Playback ──────────────────────────────────────────────────

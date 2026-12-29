@@ -25,6 +25,8 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { videoEnvironment } from "~/state/video";
 
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { VideoCardSourceContext, type VideoCardSource } from "./videoCards";
+import { relativePrefix } from "./videoFolder";
 import {
   videoStoresOf,
   type Playback,
@@ -171,17 +173,15 @@ export function VideoThreadProvider(props: {
           composerRef: props.composerRef,
           sendMessage: props.sendMessage,
         };
-  return <VideoThreadContext value={value}>{props.children}</VideoThreadContext>;
-}
-
-function relativePrefix(root: string | null, directory: string): string {
-  const base = root?.replace(/[/\\]+$/, "") ?? "";
-  if (base === "" || !directory.startsWith(base)) return "";
-  const rest = directory
-    .slice(base.length)
-    .replace(/\\/g, "/")
-    .replace(/^\/+|\/+$/g, "");
-  return rest === "" ? "" : `${rest}/`;
+  const cards: VideoCardSource | null =
+    directory === null || threadId === null
+      ? null
+      : { environmentId, directory, threadId, working: props.working };
+  return (
+    <VideoCardSourceContext value={cards}>
+      <VideoThreadContext value={value}>{props.children}</VideoThreadContext>
+    </VideoCardSourceContext>
+  );
 }
 
 export const openVideoPanel = (video: VideoThread, view: VideoPanelView) =>

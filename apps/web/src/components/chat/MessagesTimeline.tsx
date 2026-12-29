@@ -1,3 +1,5 @@
+import { useVideoCardEntries } from "../video/videoCards";
+import { VideoCardRow } from "../video/VideoCardRow";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
@@ -453,7 +455,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   awaitingUser = null,
   awaitingRequestId = null,
   listRef,
-  timelineEntries,
+  timelineEntries: threadEntries,
   findOpen = false,
   findExpanded = false,
   findQuery = "",
@@ -508,6 +510,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   historyControls,
 }: MessagesTimelineProps) {
   const m = useMessages();
+  const timelineEntries = useVideoCardEntries(threadEntries);
   const windowsHost = useAtomValue(
     serverEnvironment.configValueAtom(activeThreadEnvironmentId),
     (config) => config?.environment.platform.os === "windows",
@@ -2215,6 +2218,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
                   row.kind === "html-render" ||
                   row.kind === "sent-message" ||
                   row.kind === "home-widget" ||
+                  row.kind === "video-card" ||
                   row.kind === "mcp-app" ||
                   row.kind === "viewed-images"
                 ? "pb-2"
@@ -2267,6 +2271,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "html-render" ? <HtmlRenderTimelineRow row={row} /> : null}
       {row.kind === "sent-message" ? <SentMessageTimelineRow row={row} /> : null}
       {row.kind === "home-widget" ? <HomeWidgetTimelineRow /> : null}
+      {row.kind === "video-card" ? <VideoCardRow card={row.card} /> : null}
       {row.kind === "viewed-images" ? <ViewedImagesTimelineRow row={row} /> : null}
       {row.kind === "mcp-app" ? <McpAppTimelineRow row={row} /> : null}
       {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}

@@ -1,3 +1,4 @@
+import { useVideoQuestion, VideoQuestionPanel } from "../video/VideoQuestion";
 import { createStore } from "zustand";
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
@@ -1657,7 +1658,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const isChoiceOnlyPendingQuestion =
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
-  const showComposerTopDrawer = pendingUserInputs.length > 0;
+  const asksAboutCut = useVideoQuestion() !== null && pendingUserInputs.length === 0;
+  const showComposerTopDrawer = pendingUserInputs.length > 0 || asksAboutCut;
   const showCollapsedMobilePromptRow = isComposerCollapsedMobile;
   const showComposerAttachAction =
     fileStagingLimit !== null &&
@@ -5182,7 +5184,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           <ReadAloudBar />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
-              <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
+              <ComposerBanner.Root
+                data-chat-composer-top-drawer="true"
+                variant={asksAboutCut ? "warning" : "info"}
+              >
                 {pendingUserInputs.length > 0 ? (
                   <FileLinkOpenerContext value={openFileLinkFromChat}>
                     <ComposerPendingUserInputPanel
@@ -5202,7 +5207,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       onDismiss={onDismissActivePendingUserInput}
                     />
                   </FileLinkOpenerContext>
-                ) : null}
+                ) : (
+                  <VideoQuestionPanel />
+                )}
               </ComposerBanner.Root>
             </ComposerBanner.Attachment>
           ) : null}

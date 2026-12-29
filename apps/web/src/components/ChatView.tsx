@@ -377,6 +377,9 @@ import {
   buildComposerPromptHistoryEntries,
   type ComposerPromptHistory,
 } from "./chat/composerPromptHistory";
+import { NewThreadFootage, NewThreadStart, ThreadCutLabel } from "./video/NewThread";
+import { addOpeningFootage } from "./video/openingFootage";
+import { VideoThreadProvider } from "./video/videoThread";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import { pendingDraftWork } from "./chat/pendingDraftWork";
@@ -3770,7 +3773,23 @@ export default function ChatView(props: ChatViewProps) {
     });
   };
   const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
-  const onComposerSendStable = useStableCallback(onSend);
+  const onComposerSendStable = useStableCallback((...send: Parameters<typeof onSend>) => {
+    if (isDraftHeroState) {
+      addOpeningFootage({
+        environmentId,
+        workspaceRoot: activeProjectCwd,
+        threadKey: routeThreadKey,
+        composerRef,
+        prompt: promptRef.current,
+      });
+    }
+    return onSend(...send);
+  });
+  const sendVideoMessage = useStableCallback((text: string) => {
+    const sendContext = composerRef.current?.getSendContext();
+    if (sendContext === undefined) return;
+    void onSend(undefined, "auto", "foreground", undefined, { prompt: text, sendContext });
+  });
   const sendPreviewAnnotation = (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
@@ -4506,6 +4525,7 @@ export default function ChatView(props: ChatViewProps) {
                           activeProjectTitle={activeProject?.title ?? null}
                         />
                       </div>
+                      <NewThreadFootage />
                     </div>
                   ) : null}
                   <div
@@ -4783,24 +4803,27 @@ export default function ChatView(props: ChatViewProps) {
                                   }
                                   availableEnvironments={logicalProjectEnvironments}
                                   {...(isServerThread
-                                    ? {}
+                                    ? { trailing: <ThreadCutLabel /> }
                                     : {
                                         trailing: (
-                                          <ComposerContextPermissions
-                                            environmentId={environmentId}
-                                            runtimeMode={runtimeMode}
-                                            supportedRuntimeModes={draftSupportedRuntimeModes(
-                                              activeProviderStatus?.supportedRuntimeModes,
-                                              multipleModelSelections,
-                                              providerStatuses,
-                                            )}
-                                            instanceId={draftRuntimeModeLimitsInstance(
-                                              activeProviderStatus?.instanceId,
-                                              multipleModelSelections,
-                                            )}
-                                            cwd={gitCwd}
-                                            onRuntimeModeChange={handleRuntimeModeChangeStable}
-                                          />
+                                          <>
+                                            <ComposerContextPermissions
+                                              environmentId={environmentId}
+                                              runtimeMode={runtimeMode}
+                                              supportedRuntimeModes={draftSupportedRuntimeModes(
+                                                activeProviderStatus?.supportedRuntimeModes,
+                                                multipleModelSelections,
+                                                providerStatuses,
+                                              )}
+                                              instanceId={draftRuntimeModeLimitsInstance(
+                                                activeProviderStatus?.instanceId,
+                                                multipleModelSelections,
+                                              )}
+                                              cwd={gitCwd}
+                                              onRuntimeModeChange={handleRuntimeModeChangeStable}
+                                            />
+                                            <ThreadCutLabel />
+                                          </>
                                         ),
                                       })}
                                 />
@@ -4809,11 +4832,18 @@ export default function ChatView(props: ChatViewProps) {
                           </div>
                         </div>
                       </ComposerSurface.Shell>
-                      {isDraftHeroState && composerBannerItems.length > 0 ? (
+                      {isDraftHeroState ? (
                         // Out of flow, like the headline, so a notice never moves the centered composer.
                         // Short windows keep the notice in flow so it can use the space above.
                         <div className="absolute inset-x-0 top-full flex flex-col gap-1 pt-4 [@media(max-height:34rem)]:static">
-                          <ComposerBannerStack items={composerBannerItems} detached />
+                          {composerBannerItems.length > 0 ? (
+                            <ComposerBannerStack items={composerBannerItems} detached />
+                          ) : null}
+                          <NewThreadStart
+                            environmentId={environmentId}
+                            workspaceRoot={activeProjectCwd}
+                            canOperate={canOperateThread}
+                          />
                         </div>
                       ) : null}
                     </div>
@@ -5077,7 +5107,23 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {content}
+      <VideoThreadProvider
+        environmentId={environmentId}
+        threadRef={activeThreadRef ?? routeThreadRef}
+        workspaceRoot={activeProjectCwd}
+        startedTitle={
+          serverThread !== null && activeLatestRun !== null && sideThreadKind === null
+            ? serverThread.title
+            : null
+        }
+        canOperate={canOperateThread}
+        working={phase === "running" || phase === "connecting"}
+        agentName={selectedProviderEntry?.displayName ?? "Agent"}
+        composerRef={composerRef}
+        sendMessage={sendVideoMessage}
+      >
+        {content}
+      </VideoThreadProvider>
     </FileMetadataThreadProvider>
   );
 }

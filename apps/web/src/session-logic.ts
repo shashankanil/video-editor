@@ -60,6 +60,7 @@ import {
 import type { MessageResolver } from "./i18n/messages";
 import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
+import type { VideoCard } from "@t3tools/client-runtime/video";
 import { shallow } from "zustand/vanilla/shallow";
 
 export { workEntryDisplayIndicatesToolFailure } from "@t3tools/client-runtime/work-log/presentation";
@@ -137,6 +138,13 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly widgetId: string;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "video-card";
+      readonly createdAt: string;
+      readonly runId: null;
+      readonly card: VideoCard;
     }
   | {
       readonly id: string;

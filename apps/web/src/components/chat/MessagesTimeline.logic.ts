@@ -1,3 +1,4 @@
+import type { VideoCard } from "@t3tools/client-runtime/video";
 import * as DateTime from "effect/DateTime";
 import { type M, mSource, msg, plural, part } from "gt-react";
 import {
@@ -112,6 +113,7 @@ export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
   if (
     entry.kind === "html-render" ||
     entry.kind === "home-widget" ||
+    entry.kind === "video-card" ||
     entry.kind === "mcp-app" ||
     entry.kind === "sent-message"
   ) {
@@ -771,6 +773,12 @@ type MessagesTimelineRowContent =
       widgetId: string;
     }
   | {
+      kind: "video-card";
+      id: string;
+      createdAt: string;
+      card: VideoCard;
+    }
+  | {
       kind: "mcp-app";
       id: string;
       createdAt: string;
@@ -958,6 +966,7 @@ function deriveSupersededAttemptFolds(
       (entry.kind === "event" && entry.projectedItem.item.type === "handoff") ||
       entry.kind === "html-render" ||
       entry.kind === "home-widget" ||
+      entry.kind === "video-card" ||
       entry.kind === "mcp-app" ||
       entry.kind === "sent-message" ||
       timelineEntryIsPersistentResourceCard(entry) ||
@@ -2815,6 +2824,16 @@ export function deriveMessagesTimelineRows(
       continue;
     }
 
+    if (timelineEntry.kind === "video-card") {
+      nextRows.push({
+        kind: "video-card",
+        id: timelineEntry.id,
+        createdAt: timelineEntry.createdAt,
+        card: timelineEntry.card,
+      });
+      continue;
+    }
+
     if (timelineEntry.kind === "sent-message") {
       nextRows.push({
         kind: "sent-message",
@@ -3505,6 +3524,11 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
     case "sent-message": {
       const bs = b as typeof a;
       return a.createdAt === bs.createdAt && a.text === bs.text;
+    }
+
+    case "video-card": {
+      const bc = b as typeof a;
+      return a.createdAt === bc.createdAt && a.card.live === bc.card.live;
     }
 
     case "home-widget": {

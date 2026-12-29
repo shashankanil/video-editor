@@ -41,6 +41,8 @@ export interface VideoSession {
   readonly footageQuery: string;
   /** The two cuts in Compare. */
   readonly compared: { readonly a: string; readonly b: string } | null;
+  /** Clips the user left out of the thread being started. */
+  readonly skippedMedia: ReadonlyArray<string>;
   /** The name this app gave the thread's cut, so a later title can replace it. */
   readonly givenName: string | null;
 }
@@ -67,12 +69,10 @@ export function videoStoresOf(threadKey: string): VideoThreadStores {
       openChangeId: null,
       footageQuery: "",
       compared: null,
+      skippedMedia: [],
       givenName: null,
     })),
   };
   stores.set(threadKey, created);
   return created;
 }
-
-export const clearSelection = (session: StoreApi<VideoSession>) =>
-  session.setState({ shotId: null, words: null, range: null });
