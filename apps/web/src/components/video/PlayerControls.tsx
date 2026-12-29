@@ -61,7 +61,7 @@ export function PlayButton(props: { readonly playback: PlaybackStore; readonly l
   );
 }
 
-export function PlaybackTime(props: { readonly playback: PlaybackStore; readonly length: number }) {
+function PlaybackTime(props: { readonly playback: PlaybackStore; readonly length: number }) {
   const position = useStore(props.playback, ({ time }) => formatPosition(time));
   return (
     <span className="ms-1.5 whitespace-nowrap text-muted-foreground text-xs tabular-nums" dir="ltr">

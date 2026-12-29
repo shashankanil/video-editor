@@ -1,12 +1,5 @@
 /** Rules the video screens share: lengths, where a moment of the film comes from, and mentions. */
-import type {
-  Change,
-  CutContent,
-  Footage,
-  Proposal,
-  Shot,
-  Word,
-} from "@editor/video-contract/project";
+import type { Change, Footage, Proposal, Shot, Word } from "@editor/video-contract/project";
 import type {
   CutSummary,
   CutView,
@@ -205,7 +198,7 @@ export function videoPathLabel(path: string): string | null {
 }
 
 /** What a mention's chip says: `“we started here”` or `talk.mp4 0:12–0:15`. */
-export function videoMentionLabel(mention: VideoMention): string {
+function videoMentionLabel(mention: VideoMention): string {
   if (mention.words !== undefined) return `“${mention.words}”`;
   const name = mention.path.slice(mention.path.lastIndexOf("/") + 1).replace(IMPORTED_FILE, "");
   return mention.range === undefined
@@ -375,9 +368,6 @@ export const assemblyOf = (
   media
     .filter(({ kind, duration }) => kind === "video" && duration > 0)
     .map(({ id, duration }) => ({ type: "add-shot", mediaId: id, in: 0, out: duration }));
-
-export const usesMedia = (content: Pick<CutContent, "shots" | "broll" | "audio">, id: string) =>
-  [...content.shots, ...content.broll, ...content.audio].some(({ mediaId }) => mediaId === id);
 
 /** Phrases of a transcript that contain every word of a search. */
 export function searchFootage(

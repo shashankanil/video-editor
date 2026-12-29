@@ -69,7 +69,7 @@ export const useVideoSession = <Value,>(
 ): Value => useStore(video.session, select);
 
 /** The video project a workspace folder is, or holds. */
-export function useVideoProject(
+function useVideoProject(
   environmentId: EnvironmentId | null,
   workspaceRoot: string | null,
 ): { readonly project: ProjectView | null; readonly lookAgain: () => void } {
