@@ -187,7 +187,7 @@ export function ScriptView(props: CutViewProps) {
   );
 }
 
-function LockedMark() {
+export function LockedMark() {
   return (
     <span className="inline-flex items-center gap-1 whitespace-nowrap text-muted-foreground text-xs">
       <LockIcon className="size-3" />

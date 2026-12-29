@@ -103,7 +103,7 @@ export type T3McpToolSummaryAction =
 export interface T3McpToolDefinition {
   readonly displayName: string;
   readonly labels: readonly [action: string, running: string, completed: string, detail: string];
-  readonly icon: "t3-code" | "browser" | "device" | "pull-request";
+  readonly icon: "t3-code" | "browser" | "device" | "pull-request" | "film";
   readonly summaryAction: T3McpToolSummaryAction;
 }
 
@@ -453,19 +453,19 @@ const T3_MCP_TOOL_DEFINITIONS = {
   ),
   t3_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   t3_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
-  video_create_project: tool(["Create", "Creating", "Created", "a video project"], "video"),
-  video_inspect_media: tool(["Inspect", "Inspecting", "Inspected", "media"], "video"),
-  video_import_media: tool(["Import", "Importing", "Imported", "media"], "video"),
-  video_read_footage: tool(["Read", "Reading", "Read", "the transcript"], "video"),
-  video_describe_footage: tool(["Describe", "Describing", "Described", "footage"], "video"),
-  video_compare: tool(["Compare", "Comparing", "Compared", "cuts"], "video"),
-  video_ask: tool(["Ask", "Asking", "Asked", "about the cut"], "video"),
-  video_read_cut: tool(["Read", "Reading", "Read", "the cut"], "video"),
-  video_propose: tool(["Propose", "Proposing", "Proposed", "video edits"], "video"),
-  video_decide_proposal: tool(["Decide", "Deciding", "Decided", "a video edit"], "video"),
-  video_undo: tool(["Undo", "Undoing", "Undid", "a video edit"], "video"),
-  video_lock_shot: tool(["Lock", "Locking", "Locked", "a shot"], "video"),
-  video_render: tool(["Render", "Rendering", "Rendered", "the video"], "video"),
+  video_create_project: tool(["Create", "Creating", "Created", "a video project"], "video", "film"),
+  video_inspect_media: tool(["Inspect", "Inspecting", "Inspected", "media"], "video", "film"),
+  video_import_media: tool(["Import", "Importing", "Imported", "media"], "video", "film"),
+  video_read_footage: tool(["Read", "Reading", "Read", "the transcript"], "video", "film"),
+  video_describe_footage: tool(["Describe", "Describing", "Described", "footage"], "video", "film"),
+  video_compare: tool(["Compare", "Comparing", "Compared", "cuts"], "video", "film"),
+  video_ask: tool(["Ask", "Asking", "Asked", "about the cut"], "video", "film"),
+  video_read_cut: tool(["Read", "Reading", "Read", "the cut"], "video", "film"),
+  video_propose: tool(["Propose", "Proposing", "Proposed", "video edits"], "video", "film"),
+  video_decide_proposal: tool(["Decide", "Deciding", "Decided", "a video edit"], "video", "film"),
+  video_undo: tool(["Undo", "Undoing", "Undid", "a video edit"], "video", "film"),
+  video_lock_shot: tool(["Lock", "Locking", "Locked", "a shot"], "video", "film"),
+  video_render: tool(["Render", "Rendering", "Rendered", "the video"], "video", "film"),
   t3_widget_set: tool(["Set", "Setting", "Set", "a Home Screen widget"], "widget-set"),
   t3_widget_list: tool(["List", "Listing", "Listed", "Home Screen widgets"], "widget-list"),
   t3_widget_delete: tool(

@@ -97,7 +97,7 @@ function CutMenu({ video }: { readonly video: VideoThread }) {
         render={<Button size="compact" variant="ghost" />}
       >
         <GitBranchIcon />
-        <span className="max-w-32 truncate" dir="auto">
+        <span className="max-w-24 truncate" dir="auto">
           {cut.name}
         </span>
         <ChevronDownIcon />

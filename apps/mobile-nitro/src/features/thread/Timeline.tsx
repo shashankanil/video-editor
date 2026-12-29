@@ -238,6 +238,7 @@ const SUMMARY_TOOL_SYMBOL = {
   device: "iphone",
   "pull-request": "arrow.triangle.pull",
   "t3-code": "sparkles",
+  film: "film",
 } as const;
 
 // apps/mobile's toolGroupSummarySymbolName.

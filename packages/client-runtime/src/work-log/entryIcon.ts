@@ -23,6 +23,7 @@ export type WorkEntryIconName =
   | "hammer"
   | "message-circle"
   | "search"
+  | "film"
   | "square-pen"
   | "terminal"
   | "pull-request"

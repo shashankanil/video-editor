@@ -151,6 +151,7 @@ type WorkContentIcon =
   | "computer"
   | "device"
   | "t3-code"
+  | "film"
   | "pull-request";
 
 function WorkLogIcon(props: {
@@ -182,7 +183,9 @@ function WorkLogIcon(props: {
             ? { ios: "globe", android: "public" }
             : props.icon === "device"
               ? { ios: "iphone", android: "smartphone" }
-              : props.icon
+              : props.icon === "film"
+                ? { ios: "film", android: "movie" }
+                : props.icon
       }
       size={14}
       weight="medium"
@@ -1864,7 +1867,7 @@ export function ThreadWorkGroupToggle(props: {
   readonly iconSubtleColor: import("react-native").ColorValue;
   readonly summary: string;
   readonly summaryKind: ToolGroupSummaryKind;
-  readonly summaryToolIcon?: "browser" | "device" | "t3-code" | "pull-request" | "brain";
+  readonly summaryToolIcon?: "browser" | "device" | "t3-code" | "pull-request" | "film" | "brain";
   readonly themeAppearance: "light" | "dark";
   readonly toolSurface?: import("@t3tools/contracts/providerRuntime").ToolActivitySurface;
   readonly toolIcon?: ToolActivityIcon;

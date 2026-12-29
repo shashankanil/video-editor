@@ -242,7 +242,9 @@ const AskTool = Tool.make("video_ask", {
     options: Schema.Array(
       Schema.Struct({
         label: Schema.String,
-        detail: Schema.String,
+        detail: Schema.String.annotate({
+          description: "What it means for the film. The length is added for you.",
+        }),
         changes: Schema.Array(Change).annotate({ description: "Empty keeps the cut as it is." }),
       }),
     ).check(Schema.isMinLength(2), Schema.isMaxLength(5)),

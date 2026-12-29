@@ -94,7 +94,7 @@ export function sidebarCutStatus(
 
 export function SidebarCutLabel({ cut }: { readonly cut: SidebarCut }) {
   return (
-    <span className="flex min-w-0 flex-1 items-center gap-1.5 text-secondary-label text-xs">
+    <span className="flex w-full min-w-0 items-center gap-1.5 text-secondary-label text-xs">
       <GitBranchIcon aria-hidden className="size-3.5 shrink-0" />
       <span className="min-w-0 truncate" dir="auto">
         {cut.name}

@@ -20,6 +20,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { Frame } from "./Frame";
 import type { CutViewProps } from "./PreviewView";
+import { LockedMark } from "./ScriptView";
 import { VideoEmpty } from "./VideoEmpty";
 import { seek } from "./videoSession";
 import { useVideoActions, useVideoSession, type VideoThread } from "./videoThread";
@@ -44,6 +45,15 @@ export function ChangesView(props: CutViewProps) {
   const accepted = items.filter(({ state }) => state === "accepted").length;
   const rejected = items.filter(({ state }) => state === "rejected").length;
   const waiting = items.filter(({ state }) => state === "pending").map(({ id }) => id);
+  const said = useFootage(video, [
+    ...new Set(items.flatMap(({ footage }) => (footage === undefined ? [] : [footage.mediaId]))),
+  ]);
+  // One edit can take out several pieces; its reason then describes them all, so the words tell them apart.
+  const note = (item: ReviewItem) => {
+    const shared = items.some(({ id, title }) => id !== item.id && title === item.title);
+    const words = shared ? wordsIn(said, item) : "";
+    return words === "" ? item.reason : gt`“${{ words }}”`;
+  };
   const toggle = (id: string) =>
     video.session.setState({ openChangeId: openId === id ? null : id });
   const decide = (ids: ReadonlyArray<string>, accept: boolean) =>
@@ -112,6 +122,7 @@ export function ChangesView(props: CutViewProps) {
               <ChangeRow
                 key={item.id}
                 item={item}
+                note={note(item)}
                 open={openId === item.id}
                 canEdit={video.canEdit}
                 onToggle={() => toggle(item.id)}
@@ -127,8 +138,20 @@ export function ChangesView(props: CutViewProps) {
   );
 }
 
+/** What is said in the footage a change is about. */
+function wordsIn(said: ReturnType<typeof useFootage>, { footage }: ReviewItem) {
+  if (footage === undefined) return "";
+  return wordsAsText(
+    (said.get(footage.mediaId)?.words ?? []).filter(({ start, end }) => {
+      const middle = (start + end) / 2;
+      return middle >= footage.in && middle < footage.out;
+    }),
+  );
+}
+
 function ChangeRow(props: {
   readonly item: ReviewItem;
+  readonly note: string;
   readonly open: boolean;
   readonly canEdit: boolean;
   readonly onToggle: () => void;
@@ -180,12 +203,13 @@ function ChangeRow(props: {
             >
               {item.title}
             </b>
-            {item.reason === "" ? null : (
+            {props.note === "" ? null : (
               <small className="text-muted-foreground text-xs" dir="auto">
-                {item.reason}
+                {props.note}
               </small>
             )}
           </span>
+          {item.locked ? <LockedMark /> : null}
           <span
             className={cn(
               "whitespace-nowrap text-xs tabular-nums",
@@ -197,16 +221,20 @@ function ChangeRow(props: {
         </button>
         <div role="group" aria-label={item.title} className="flex shrink-0 gap-0.5">
           <Verdict
-            label={item.locked ? gt`This shot is locked` : gt`Accept ${{ change: item.title }}`}
+            label={
+              item.locked && rejected
+                ? gt`This shot is locked`
+                : gt`Accept ${{ change: item.title }}`
+            }
             pressed={item.state === "accepted"}
-            disabled={!props.canEdit || item.locked}
+            disabled={!props.canEdit || (item.locked && rejected)}
             tone="accept"
             onClick={() => props.onDecide(true)}
           />
           <Verdict
             label={item.locked ? gt`This shot is locked` : gt`Reject ${{ change: item.title }}`}
             pressed={rejected}
-            disabled={!props.canEdit || item.locked}
+            disabled={!props.canEdit || (item.locked && !rejected)}
             tone="reject"
             onClick={() => props.onDecide(false)}
           />
@@ -343,14 +371,7 @@ function ChangeDetail({
   const gt = useGT();
   const { footage } = item;
   const said = useFootage(video, footage === undefined ? [] : [footage.mediaId]);
-  const words =
-    footage === undefined
-      ? ""
-      : wordsAsText(
-          (said.get(footage.mediaId)?.words ?? []).filter(
-            ({ start, end }) => (start + end) / 2 >= footage.in && (start + end) / 2 < footage.out,
-          ),
-        );
+  const words = wordsIn(said, item);
   const shot = cut.content.shots.find(({ id }) => id === item.shotId);
   const removes = item.kind === "footage-removed" || item.kind === "shot-removed";
   const rejected = item.state === "rejected";

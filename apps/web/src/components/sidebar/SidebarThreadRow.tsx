@@ -1692,6 +1692,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </span>
         ) : null;
       case "environment":
+        // By default the branch is hidden; a cut is what sets its thread apart, so it goes here.
+        if (cut !== null && props.layout.hidden.some(({ id }) => id === "branch")) {
+          return <SidebarCutLabel cut={cut} />;
+        }
         if (props.environmentLabel === null) return null;
         return token.form === "compact" ? (
           compactEnvironment

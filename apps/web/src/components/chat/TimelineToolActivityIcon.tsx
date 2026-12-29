@@ -11,6 +11,7 @@ import {
   CheckIcon,
   CircleAlertIcon,
   EyeIcon,
+  FilmIcon,
   GlobeIcon,
   ListTodoIcon,
   MessageCircleIcon,
@@ -241,6 +242,8 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
       return <SearchIcon className={className} aria-hidden />;
     case "message-circle":
       return <MessageCircleIcon className={className} aria-hidden />;
+    case "film":
+      return <FilmIcon className={className} aria-hidden />;
     case "square-pen":
       return <SquarePenIcon className={className} aria-hidden />;
     case "terminal":

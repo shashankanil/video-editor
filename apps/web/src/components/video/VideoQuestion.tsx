@@ -54,7 +54,7 @@ function OpenQuestion(props: { readonly video: VideoThread; readonly question: Q
     questions: [
       {
         id: question.id,
-        header: question.header,
+        header: gt`Needs you · ${{ subject: question.header }}`,
         question: question.text,
         multiSelect: false,
         options: question.options.map((option) => ({
