@@ -5,8 +5,6 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
   "@cursor/sdk",
   // Playwright reads package.json and browsers.json beside its runtime modules.
   "playwright-core",
-  // The render worker loads HyperFrames, which reads its runtime and starts workers beside its modules.
-  "@hyperframes/",
   "node-pty",
   "ffi-rs",
   "@yuuang/",
@@ -55,7 +53,9 @@ export function isRuntimeExternalCliDependency(id: string): boolean {
 
 /** Use neverBundle: false from alwaysBundle means no opinion and leaves transitive packages bundled. */
 export function isExternalCliDependency(id: string): boolean {
-  return isRuntimeExternalCliDependency(id);
+  // The render worker loads HyperFrames from disk. Its own dependencies come with an installed
+  // package but not with the WSL runtime above, so the editor cannot render from inside WSL.
+  return id.startsWith("@hyperframes/") || isRuntimeExternalCliDependency(id);
 }
 
 export function shouldBundleCliDependency(id: string): boolean {
@@ -67,7 +67,7 @@ export function selectCliRuntimeExternalDependencies(
   dependencies: Readonly<Record<string, string>>,
 ): Record<string, string> {
   return Object.fromEntries(
-    Object.entries(dependencies).filter(([name]) => isRuntimeExternalCliDependency(name)),
+    Object.entries(dependencies).filter(([name]) => isExternalCliDependency(name)),
   );
 }
 
