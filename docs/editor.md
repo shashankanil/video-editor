@@ -95,6 +95,7 @@ Most changes are one import and one replaced name.
 | `apps/server/vite.config.ts`                                                                                  | Builds the render worker beside the server; test alias                                   |
 | `scripts/lib/cli-external-packages.ts`, `scripts/build-desktop-artifact.ts`                                   | Keep HyperFrames out of the bundle and ship it as a package                              |
 | `pnpm-workspace.yaml`                                                                                         | Stops Puppeteer's install script, which downloads Chrome                                 |
+| `knip.jsonc`                                                                                                  | Knows the render package and the icon script are used                                    |
 | `scripts/lib/third-party-licenses.ts`, `third-party-licenses.config.json`, `third-party-licenses/spdx`        | Licence notices for HyperFrames, Puppeteer and libvips; our packages are not third party |
 | `vite.config.ts`, `apps/desktop/vite.config.ts`, `packages/client-runtime/vite.config.ts`                     | Test alias                                                                               |
 | `package.json` of `apps/{desktop,server,web}`, `packages/{contracts,shared,ssh}`, `scripts`; `pnpm-lock.yaml` | Dependencies                                                                             |
