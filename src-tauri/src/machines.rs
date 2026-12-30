@@ -154,7 +154,11 @@ impl App {
         let known = lock(&self.machines).iter().find(|m| m.ssh == ssh).cloned();
         let host = ssh.rsplit('@').next().unwrap_or(&ssh).to_string();
         let mut machine = known.unwrap_or_else(|| Machine { id: new_id("m"), name: host, ssh, about: Value::Null });
-        let machine = blocking(move || { machine.about = machine.ask()?; Ok(machine) }).await?;
+        let machine = blocking(move || {
+            machine.about = machine.ask()?;
+            if let Some(name) = machine.about["name"].as_str().filter(|n| !n.is_empty()) { machine.name = name.into(); }
+            Ok(machine)
+        }).await?;
         {
             let mut all = lock(&self.machines);
             match all.iter_mut().find(|m| m.id == machine.id) { Some(m) => *m = machine.clone(), None => all.push(machine.clone()) }

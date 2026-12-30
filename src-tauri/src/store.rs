@@ -122,7 +122,7 @@ pub struct Film {
 
 impl Film {
     pub fn length(&self) -> f64 {
-        self.clips.iter().map(Clip::length).sum()
+        self.clips.iter().map(Clip::length).fold(0.0, |all, one| all + one)
     }
 
     /// The clip at a film time, and the matching time in its source.

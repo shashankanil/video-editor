@@ -280,7 +280,7 @@ function fieldInputs(d, values, change) {
       input.value = now
     } else if (f.kind === 'number') {
       const [min, max] = [f.min ?? 0, f.max ?? 1], says = h('output', {}, now)
-      input = h('input', { type: 'range', min, max, step: (max - min) / 100, value: now })
+      input = h('input', { type: 'range', min, max, step: 10 ** Math.floor(Math.log10((max - min) / 50)), value: now })
       input.oninput = () => { says.textContent = +(+input.value).toFixed(2) }
       input.onchange = () => change(f.key, String(+(+input.value).toFixed(3)))
       return h('label', {}, h('span', {}, f.label, says), input)
@@ -459,7 +459,8 @@ function closeStage() { stage3d?.stop(); stage3d = null }
 /** Plays a web scene in the window. It is drawn once out of sight first, so one that hangs can't take the window with it. */
 function playScene(s, box) {
   const key = JSON.stringify([s.id, s.code, s.files, s.values, s.duration])
-  if (stage3d?.key === key) { box.replaceChildren(stage3d.element); return }
+  // Moving a frame in the page reloads it, so a view that is still right stays where it is.
+  if (stage3d?.key === key && box.contains(stage3d.element)) return
   closeStage()
   let gone = false
   const mine = stage3d = { key, element: h('div.live', {}, h('p.wait', {}, 'Drawing')), stop: () => { gone = true; mine.frame?.remove() } }
@@ -485,6 +486,7 @@ function drawScene(s) {
   const now = view.rendering[s.id], running = now?.state === 'running', video = s.asset && asset(s.asset), where = place(s.engine), box = $('scene-detail')
   // Don't disturb somebody who is typing or dragging.
   if (box.dataset.of === s.id && box.contains(document.activeElement) && document.activeElement.matches('input, select')) return
+  const kept = box.dataset.of === s.id && box.querySelector('.thumb.big')
   box.dataset.of = s.id
   const change = (more) => act('update_scene', { scene: s.id, ...more })
   const name = h('input', { value: s.name, 'aria-label': 'Name' }); name.onchange = () => change({ name: name.value })
@@ -495,9 +497,11 @@ function drawScene(s) {
     pick.onchange = () => { pick.blur(); change({ files: { [key]: pick.value } }) }
     return h('label', {}, key[0].toUpperCase() + key.slice(1), pick)
   })
-  const screen = h('div.thumb.big')
+  const screen = kept || h('div.thumb.big'), code = h('pre', {}, s.code)
   const add = async () => { if (await act('add_clip', { asset: s.asset }) !== null) toast('Added to the end of the film', { button: 'Watch', act: () => watch(null, 0, false) }) }
-  box.replaceChildren(h('div', {}, screen, h('details', {}, h('summary', {}, 'Code'), h('pre', {}, s.code))), h('div.form', {},
+  if (kept) { box.querySelector('details pre').replaceWith(code); box.lastElementChild.remove() }
+  else box.replaceChildren(h('div', {}, screen, h('details', {}, h('summary', {}, 'Code'), code)))
+  box.append(h('div.form', {},
     h('header', {}, badge(s.engine), h('button', { onclick: () => { openScene = null; drawScenes() } }, 'All scenes')),
     name, ...files,
     ...fieldInputs(s, s.values, (key, value) => { document.activeElement?.blur(); change({ values: { [key]: value } }) }),

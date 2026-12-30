@@ -14,7 +14,7 @@ use rmcp::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{borrow::Cow, collections::HashMap, path::PathBuf, sync::{Arc, LazyLock, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}};
+use std::{borrow::Cow, collections::HashMap, path::PathBuf, sync::{Arc, LazyLock, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, time::Instant};
 use tokio::io::AsyncWriteExt;
 
 pub const PORT: u16 = 47800;
@@ -75,8 +75,8 @@ fn specs() -> Vec<Spec> {
         ("save_scene", "Make a scene from code, or replace one by giving its id. Read the scenes guide first (and blender or cuda for those). Then preview_scene, fix, and render_scene.", json!({"scene": text("Id of the scene to replace"), "name": text("Name"), "engine": engine, "code": text("three: a JavaScript module. shader: GLSL with mainImage. blender: Python with bpy and wp. cuda: Python defining frame(t, width, height)"), "duration": num("Seconds, 5 if left out"), "files": files, "fields": {"type": "array", "items": knob, "description": "Knobs the user can turn. The code reads them from values"}, "values": values}), &["name", "engine", "code"], false),
         ("delete_scene", "Delete a scene. The video it made stays in the library.", json!({"scene": text("Scene id")}), &["scene"], false),
         ("preview_scene", "See a scene at a few moments, small. Also shows mistakes in its code. Always do this before rendering.", json!({"scene": text("Scene id"), "times": {"type": "array", "items": {"type": "number"}, "maxItems": 12, "description": "Seconds; three moments if left out"}, "on": on}), &["scene"], false),
-        ("render_scene", "Start rendering a scene to a 1920x1080 video in the library. Rendering it again replaces the video everywhere it is used. Returns at once; follow it with scene_status.", json!({"scene": text("Scene id"), "on": on}), &["scene"], false),
-        ("scene_status", "How a scene's rendering is going, and the asset id when it is done.", json!({"scene": text("Scene id")}), &["scene"], true),
+        ("render_scene", "Start rendering a scene to a 1920x1080 video in the library. Rendering it again replaces the video everywhere it is used. Returns at once; then call scene_status.", json!({"scene": text("Scene id"), "on": on}), &["scene"], false),
+        ("scene_status", "Waits for a scene's rendering, 40 seconds at most, and gives the asset id when it is done. Still running? Call it again; never sleep.", json!({"scene": text("Scene id")}), &["scene"], true),
         ("cancel_scene", "Stop rendering a scene.", json!({"scene": text("Scene id")}), &["scene"], false),
         ("list_environments", "Which engines (three, shader, blender, cuda) are ready here and on linked computers, and how setting one up is going.", json!({}), &[], true),
         ("set_up_environment", "Download and install what an engine needs on Workprint's computer, in Workprint's own folder. Tell the user the size first. Returns at once; follow it with list_environments.", json!({"engine": engine}), &["engine"], false),
@@ -84,8 +84,8 @@ fn specs() -> Vec<Spec> {
         ("download_url", "When you are on a different computer from Workprint: get a link to an asset, or to the last export if no asset is given.", json!({"asset": text("Asset id")}), &[], false),
         ("undo", "Undo the last edit, whoever made it.", json!({}), &[], false),
         ("redo", "Redo the last undone edit.", json!({}), &[], false),
-        ("export", "Start exporting the film to an MP4. Returns at once; follow it with export_status, which gives the path.", json!({}), &[], false),
-        ("export_status", "How the export is going, and where the file is.", json!({}), &[], true),
+        ("export", "Start exporting the film to an MP4. Returns at once; then call export_status, which gives the path.", json!({}), &[], false),
+        ("export_status", "Waits for the export, 40 seconds at most, and says where the file is. Still running? Call it again; never sleep.", json!({}), &[], true),
         ("list_skills", "The guides to doing a job well here, and the user's own skills.", json!({}), &[], true),
         ("get_skill", "Read a skill.", json!({"skill": text("Skill name")}), &["skill"], true),
         ("save_skill", "Write a skill of the user's own, when they ask you to remember a way of working.", json!({"skill": text("Lowercase name with hyphens"), "description": text("When to use it"), "text": text("The guide, in Markdown")}), &["skill", "description", "text"], false),
@@ -258,10 +258,10 @@ async fn download(State(app): State<Arc<App>>, Path((secret, _)): Path<(String, 
 }
 
 /// A scene sent here by another computer.
-struct Guest { job: Job, folder: Folder, stop: Arc<AtomicBool>, now: Mutex<Progress> }
+struct Guest { job: Job, folder: Folder, stop: Arc<AtomicBool>, now: Mutex<Progress>, asked: Mutex<Instant> }
 impl Drop for Guest { fn drop(&mut self) { self.stop.store(true, Relaxed); } }
 static GUESTS: LazyLock<Mutex<HashMap<String, Arc<Guest>>>> = LazyLock::new(Default::default);
-fn guest(id: &str) -> Any<Arc<Guest>> { lock(&GUESTS).get(id).cloned().context("no such job") }
+fn guest(id: &str) -> Any<Arc<Guest>> { lock(&GUESTS).get(id).cloned().context("no such job").inspect(|g| *lock(&g.asked) = Instant::now()) }
 
 async fn new_job(Json(mut job): Json<Job>) -> Answer<Json<Value>> {
     ensure_size(&job)?;
@@ -274,7 +274,10 @@ async fn new_job(Json(mut job): Json<Job>) -> Answer<Json<Value>> {
         asset.id = new_id("g");
     }
     let id = new_id("j");
-    lock(&GUESTS).insert(id.clone(), Arc::new(Guest { job, folder, stop: Default::default(), now: Mutex::new(Progress::Running { step: "Waiting".into(), progress: 0.0 }) }));
+    // The computer that sent a job asks about it all the time. If it stopped, nobody wants the job any more.
+    let old: Vec<_> = { let mut all = lock(&GUESTS); let gone: Vec<_> = all.iter().filter(|(_, g)| lock(&g.asked).elapsed().as_secs() > 600).map(|(id, _)| id.clone()).collect(); gone.iter().filter_map(|id| all.remove(id)).collect() };
+    drop(old);
+    lock(&GUESTS).insert(id.clone(), Arc::new(Guest { job, folder, stop: Default::default(), now: Mutex::new(Progress::Running { step: "Waiting".into(), progress: 0.0 }), asked: Mutex::new(Instant::now()) }));
     Ok(Json(json!({"job": id})))
 }
 fn ensure_size(job: &Job) -> Any<()> {
@@ -315,6 +318,7 @@ async fn end_job(Path(id): Path<String>) -> Json<Value> { let gone = lock(&GUEST
 async fn environments(State(app): State<Arc<App>>) -> Answer<Json<Value>> {
     let mut all = blocking(|| Ok(scenes::environments())).await?;
     all["setup"] = json!(*lock(&app.work.setup));
+    all["name"] = std::fs::read_to_string("/etc/hostname").unwrap_or_default().trim().into();
     all["version"] = env!("CARGO_PKG_VERSION").into();
     Ok(Json(all))
 }

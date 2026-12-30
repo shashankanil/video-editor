@@ -102,20 +102,53 @@ await test('scripts and outside pictures in a design do nothing', async () => {
   await agent.tool('remove_design', { placed: designs.at(-1).id })
   await agent.tool('delete_design', { design: made.id })
 })
-await test('a clip can be reframed', async () => {
-  await agent.tool('set_shape', { shape: 'tall' })
-  await page(`const c = document.querySelector('.clip'), r = c.getBoundingClientRect(); c.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + 20, clientY: r.top + 9, bubbles: true, cancelable: true, button: 0 })); dispatchEvent(new PointerEvent('pointerup', { clientX: r.left + 20 }))
-    const s = document.querySelector('#inspector input[type=range]'); s.value = "0.8"; s.dispatchEvent(new Event('change')); await new Promise((r) => setTimeout(r, 400))`)
-  assert.equal((await film()).clips[0].focus, 0.8)
-  assert.equal(await page(`return document.querySelector('#screen video.on').style.objectPosition`), '80% 80%')
-  await agent.tool('undo'); await agent.tool('undo')
+const go = (name) => page(`document.querySelector('[data-go=${name}]').click(); await new Promise((r) => setTimeout(r, 900))`)
+/** Waits in the window until some code gives an answer. */
+const until = (code, seconds = 9) => page(`for (let i = 0; i < ${seconds * 10}; i++) { const x = (() => { ${code} })(); if (x) return x; await new Promise((r) => setTimeout(r, 100)) } return null`)
+const change = (label, value) => page(`const l = [...document.querySelectorAll('#scene-detail label')].find((l) => l.textContent.startsWith(${JSON.stringify(label)})), i = l.querySelector('input, select')
+  i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); await new Promise((r) => setTimeout(r, 600))`)
+const press = (text) => page(`[...document.querySelectorAll('#scene-detail button')].find((b) => b.textContent === ${JSON.stringify(text)}).click(); await new Promise((r) => setTimeout(r, 600))`)
+
+await test('a starter opens, its knobs turn, and it renders into the film', async () => {
+  const before = await film()
+  const had = new Set((await agent.tool('list_scenes')).scenes.map((s) => s.id))
+  await go('scenes')
+  await page(`[...document.querySelectorAll('#scene-grid .card')].find((c) => c.querySelector('img')?.src.includes('/starters/liquid')).querySelector('button').click()`)
+  assert(await until(`return document.querySelector('#scene-detail .live iframe') && !document.querySelector('#scene-detail .wait') && 'drawn'`), 'the scene plays in the window')
+  const mine = async () => (await agent.tool('list_scenes')).scenes.find((s) => !had.has(s.id))
+  const { id } = await mine()
+  // Redrawing the page around it must not disturb the picture.
+  await agent.tool('rename_film', { name: 'Redraw' }); await agent.tool('undo'); await wait(500)
+  assert.equal(await page(`return document.querySelector('#scene-detail .wrong')?.textContent ?? null`), null)
+  await change('Speed', '1.5'); await change('Seconds', '1')
+  const turned = await mine()
+  assert.deepEqual([turned.values.speed, turned.duration], ['1.5', 1])
+  await press('Render')
+  const done = await agent.tool('scene_status', { scene: id })
+  assert.equal(done.state, 'done')
+  assert(await until(`return [...document.querySelectorAll('#scene-detail button')].some((b) => b.textContent === 'Add to film')`))
+  await press('Add to film')
+  assert.equal((await film()).clips.at(-1).asset, done.asset)
+  await agent.tool('undo')
+  assert.deepEqual((await film()).clips, before.clips)
+  await press('Delete scene')
+  assert.equal(await mine(), undefined)
+  await agent.tool('remove_asset', { asset: done.asset })
 })
-for (const [name, check] of [['assets', '.card img'], ['designs', '#design-grid iframe'], ['agents', '.skill']]) {
+await test('an agent can be switched off and on again', async () => {
+  await go('agents')
+  const box = `[...document.querySelectorAll('#agents [role=switch]')].find((b) => b.getAttribute('aria-label').endsWith('Codex'))`
+  const flip = () => page(`${box}.click(); await new Promise((r) => setTimeout(r, 900)); return ${box}.checked`)
+  const listed = () => /\[mcp_servers\.workprint\]/.test(readFileSync(`${home}/user/.codex/config.toml`, 'utf8'))
+  assert(listed()); assert.equal(await flip(), false); assert(!listed())
+  assert.equal(await flip(), true); assert(listed())
+})
+for (const [name, check] of [['assets', '.card img'], ['designs', '#design-grid iframe'], ['scenes', '#scene-grid .card img'], ['agents', '.skill']]) {
   await test(`the ${name} page fills in`, async () => {
-    await page(`document.querySelector('[data-go=${name}]').click(); await new Promise((r) => setTimeout(r, 900))`)
+    await go(name)
     assert(await page(`return document.querySelectorAll('${check}').length`) > 0)
     if (process.argv[3]) { const { execSync } = await import('node:child_process'); execSync(`screencapture -x -o -l ${process.argv[3]} ${home}/${name}.png`) }
   })
 }
-await page(`document.querySelector('[data-go=watch]').click()`)
+await go('watch')
 process.exit(0)

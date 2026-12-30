@@ -18,7 +18,7 @@ To write your own:
    - **cuda**: simulations with millions of points. See the `cuda` guide.
 2. `save_scene`. It returns the scene's id.
 3. `preview_scene` at the start, middle and end. Look at the pictures. Fix, save with the same id, and preview again until it is good.
-4. `render_scene`, then `scene_status` until it is done. It gives the asset id.
+4. `render_scene`, then `scene_status`. It waits for the rendering and gives the asset id; if it says `running`, call it again. Don't sleep in between.
 5. `add_clip` with that asset. Rendering again later replaces the video in the film by itself.
 
 **The picture may depend only on `t`.** Frames are drawn one by one, not in real time, and maybe out of order. Never use clocks, `requestAnimationFrame` or a running total. `Math.random()` gives the same numbers every time.

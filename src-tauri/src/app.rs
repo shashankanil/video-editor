@@ -80,6 +80,12 @@ fn args<T: DeserializeOwned>(value: Value) -> Result<T> {
     serde_json::from_value(value).context("those arguments don't fit")
 }
 
+/// Holds an agent's question until the work ends, so it never has to guess how long to sleep.
+/// Forty seconds stays inside every agent's own limit for a tool call.
+async fn settled(running: impl Fn() -> bool) {
+    for _ in 0..200 { if !running() { return } tokio::time::sleep(std::time::Duration::from_millis(200)).await }
+}
+
 pub async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     tokio::task::spawn_blocking(work).await?
 }
@@ -276,9 +282,14 @@ impl App {
             "preview_scene" => { let Which { scene, times, on } = args(value)?; self.preview_scene(&scene, times, on.as_deref()).await? }
             "render_scene" => {
                 let Which { scene, on, .. } = args(value)?;
-                Reply::Text(format!("Rendering on {}; follow it with scene_status", self.clone().render_scene(&scene, on.as_deref())?))
+                Reply::Text(format!("Rendering on {}; scene_status waits for it", self.clone().render_scene(&scene, on.as_deref())?))
             }
-            "scene_status" => { let Which { scene, .. } = args(value)?; Reply::Json(json!(lock(&self.work.scenes).get(&scene).context("that scene hasn't been rendered since Workprint opened; see list_scenes")?)) }
+            "scene_status" => {
+                let Which { scene, .. } = args(value)?;
+                let now = || lock(&self.work.scenes).get(&scene).cloned();
+                if !who.is_empty() { settled(|| matches!(now(), Some(scenes::Progress::Running { .. }))).await }
+                Reply::Json(json!(now().context("that scene hasn't been rendered since Workprint opened; see list_scenes")?))
+            }
             "cancel_scene" => { let Which { scene, .. } = args(value)?; self.stop_scene(&scene); Reply::Text("Stopping".into()) }
             "list_environments" => {
                 let mut here = blocking(|| Ok(scenes::environments())).await?;
@@ -303,8 +314,11 @@ impl App {
                 let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 Reply::Json(json!({"url": self.pass(Some(file), "get", &name), "note": "Works for an hour."}))
             }
-            "export" => { self.clone().start_export()?; Reply::Text("Export started; follow it with export_status".into()) }
-            "export_status" => Reply::Json(json!(*lock(&self.export))),
+            "export" => { self.clone().start_export()?; Reply::Text("Export started; export_status waits for it".into()) }
+            "export_status" => {
+                if !who.is_empty() { settled(|| matches!(*lock(&self.export), Export::Running { .. })).await }
+                Reply::Json(json!(*lock(&self.export)))
+            }
             "cancel_export" => { self.stop.store(true, Ordering::Relaxed); Reply::Text("Stopping".into()) }
             "list_skills" => Reply::Json(self.list_skills()?.into_iter().map(|s| json!({"name": s.name, "description": s.description})).collect()),
             "get_skill" => { let Named { skill } = args(value)?; Reply::Text(self.skill(&skill)?) }
@@ -323,6 +337,7 @@ impl App {
             _ => {
                 let Value::Object(mut fields) = value else { bail!("those arguments don't fit") };
                 fields.insert("edit".into(), name.clone().into());
+                let same = fields.get(if name == "save_scene" { "scene" } else { "design" }).and_then(Value::as_str).map(String::from);
                 let edit: Edit = args(Value::Object(fields))?;
                 let (text, new) = {
                     let mut store = lock(&self.store);
@@ -332,7 +347,7 @@ impl App {
                     (text, ids(&store).into_iter().find(|id| !before.contains(id)))
                 };
                 self.did(&who, text.clone());
-                if ["save_scene", "save_design"].contains(&name.as_str()) { return Ok(Reply::Json(json!({"done": text, "id": new}))); }
+                if ["save_scene", "save_design"].contains(&name.as_str()) { return Ok(Reply::Json(json!({"done": text, "id": new.or(same)}))); }
                 // Agents need the new ids and times; the window gets them from the event.
                 if who.is_empty() { Reply::Text(String::new()) } else { Reply::Json(json!({"done": text, "film": self.film()?})) }
             }
