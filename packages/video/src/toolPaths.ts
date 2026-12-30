@@ -29,7 +29,7 @@ export const toolPathsFor = Effect.fn("VideoEditor.toolPathsFor")(function* (mod
       return {
         ffmpeg,
         ffprobe: path.join(folder, "ffprobe"),
-        browser: path.join(folder, "chrome-headless-shell", "chrome-headless-shell"),
+        browser: path.join(folder, "render-browser", "chrome-headless-shell"),
         bundled: true,
       } satisfies ToolPaths;
   }

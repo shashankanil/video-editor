@@ -302,7 +302,7 @@ try {
   console.log("Tools the app started:", [...watch.seen]);
   NodeAssert.deepEqual(outside, [], "The app used tools from this machine.");
   NodeAssert.ok(
-    ["ffmpeg", "chrome-headless-shell/chrome-headless-shell"].every((file) =>
+    ["ffmpeg", "render-browser/chrome-headless-shell"].every((file) =>
       watch.seen.has(tool(file)),
     ),
     "The app's own ffmpeg and browser were not seen running.",
