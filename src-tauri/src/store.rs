@@ -40,7 +40,16 @@ pub struct Clip {
     /// Where the clip starts and ends in its source file, in seconds.
     pub start: f64,
     pub end: f64,
+    /// Fill the film's frame and crop what doesn't fit, or show the whole picture with bars.
+    #[serde(default = "yes")]
+    pub fill: bool,
+    /// Which part of a cropped picture to keep: 0 is the left or top, 1 the right or bottom.
+    #[serde(default = "half")]
+    pub focus: f64,
 }
+
+fn yes() -> bool { true }
+fn half() -> f64 { 0.5 }
 
 impl Clip {
     pub fn length(&self) -> f64 {
@@ -184,7 +193,7 @@ impl Data {
         let end = end.unwrap_or(source.duration).min(source.duration);
         ensure!(start.is_finite() && end - start >= MIN_LENGTH,
             "clip {start:.2}-{end:.2} is empty; {} is {:.2} s long", source.name, source.duration);
-        Ok(Clip { id: new_id("c"), asset: asset.into(), start, end })
+        Ok(Clip { id: new_id("c"), asset: asset.into(), start, end, fill: true, focus: 0.5 })
     }
 }
 
@@ -200,6 +209,7 @@ pub enum Edit {
     AddClip { asset: String, #[serde(default)] start: f64, #[serde(default)] end: Option<f64>, #[serde(default)] index: Option<usize> },
     SetClips { clips: Vec<NewClip> },
     TrimClip { clip: String, start: f64, end: f64 },
+    FrameClip { clip: String, #[serde(default)] fill: Option<bool>, #[serde(default)] focus: Option<f64> },
     MoveClip { clip: String, index: usize },
     RemoveClip { clip: String },
     Split { time: f64 },
@@ -216,6 +226,10 @@ pub enum Edit {
 #[derive(Clone, Debug, Deserialize)]
 pub struct NewClip {
     pub asset: String,
+    #[serde(default = "yes")]
+    pub fill: bool,
+    #[serde(default = "half")]
+    pub focus: f64,
     #[serde(default)]
     pub start: f64,
     #[serde(default)]
@@ -282,7 +296,7 @@ impl Edit {
                 text
             }
             Edit::SetClips { clips } => {
-                let clips = clips.into_iter().map(|c| data.clip(&c.asset, c.start, c.end)).collect::<Result<Vec<_>>>()?;
+                let clips = clips.into_iter().map(|c| Ok(Clip { fill: c.fill, focus: check_focus(c.focus)?, ..data.clip(&c.asset, c.start, c.end)? })).collect::<Result<Vec<_>>>()?;
                 let film = data.film_mut()?;
                 film.clips = clips;
                 let length = film.length();
@@ -293,11 +307,17 @@ impl Edit {
                 let film = data.film()?;
                 let index = film.clips.iter().position(|c| c.id == clip).context("no clip with that id")?;
                 let mut new = data.clip(&film.clips[index].asset, start, Some(end))?;
-                new.id = clip;
+                (new.id, new.fill, new.focus) = (clip, film.clips[index].fill, film.clips[index].focus);
                 let film = data.film_mut()?;
                 let change = new.length() - film.clips[index].length();
                 film.clips[index] = new;
                 format!("{} a clip by {}", if change < 0.0 { "Shortened" } else { "Extended" }, seconds(change.abs()))
+            }
+            Edit::FrameClip { clip, fill, focus } => {
+                let found = data.film_mut()?.clips.iter_mut().find(|c| c.id == clip).context("no clip with that id")?;
+                if let Some(focus) = focus { found.focus = check_focus(focus)?; }
+                if let Some(fill) = fill { found.fill = fill; }
+                "Reframed a clip".into()
             }
             Edit::MoveClip { clip, index } => {
                 let film = data.film_mut()?;
@@ -424,6 +444,11 @@ impl Edit {
             }
         })
     }
+}
+
+fn check_focus(focus: f64) -> Result<f64> {
+    ensure!((0.0..=1.0).contains(&focus), "focus must be from 0 to 1");
+    Ok(focus)
 }
 
 fn check_values(design: &Design, values: &BTreeMap<String, String>) -> Result<()> {
@@ -575,7 +600,7 @@ mod tests {
     fn a_failed_edit_changes_nothing() {
         let mut s = store();
         let before = s.data.clone();
-        assert!(s.edit(Edit::SetClips { clips: vec![NewClip { asset: "a".into(), start: 0.0, end: Some(1.0) }, NewClip { asset: "nope".into(), start: 0.0, end: None }] }).is_err());
+        assert!(s.edit(Edit::SetClips { clips: vec![NewClip { asset: "a".into(), fill: true, focus: 0.5, start: 0.0, end: Some(1.0) }, NewClip { asset: "nope".into(), fill: true, focus: 0.5, start: 0.0, end: None }] }).is_err());
         assert!(s.edit(Edit::CutRanges { ranges: vec![(1.0, 2.0), (f64::NAN, 3.0)] }).is_err());
         assert!(s.edit(Edit::AddClip { asset: "a".into(), start: 11.0, end: None, index: None }).is_err());
         assert_eq!(s.data, before);

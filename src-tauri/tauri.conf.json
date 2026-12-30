@@ -18,7 +18,6 @@
   },
   "bundle": {
     "active": true, "targets": ["app", "dmg"], "category": "Video", "icon": ["icons/icon.icns", "icons/icon.png"],
-    "copyright": "© 2026 Shashank Anil", "license": "MIT",
     "fileAssociations": [{ "ext": ["mp4", "mov", "m4v"], "name": "Video", "role": "Viewer", "rank": "Alternate" }],
     "macOS": { "minimumSystemVersion": "13.0", "signingIdentity": "-" }
   }

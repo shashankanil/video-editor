@@ -281,8 +281,26 @@ function fieldInputs(d, values, change) {
   })
 }
 
+/** A clip whose shape differs from the film's can be moved inside the frame. */
+function drawFraming(box, c) {
+  const a = asset(c.asset), f = film()
+  box.hidden = !a || Math.abs(a.width / a.height - f.width / f.height) < 0.02
+  if (box.hidden || box.contains(document.activeElement) && box.dataset.of === c.id) return
+  box.dataset.of = c.id
+  const across = a.width / a.height > f.width / f.height
+  const slide = h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: c.focus, disabled: !c.fill })
+  slide.oninput = () => { player.now.style.objectPosition = `${slide.value * 100}% ${slide.value * 100}%` }
+  slide.onchange = () => { slide.blur(); act('frame_clip', { clip: c.id, focus: +slide.value }) }
+  const choice = (name, fill) => h('button', { 'aria-pressed': c.fill === fill, onclick: (e) => { e.currentTarget.blur(); act('frame_clip', { clip: c.id, fill }) } }, name)
+  box.replaceChildren(h('header', {}, 'Framing', h('button.icon', { 'aria-label': 'Close', onclick: () => choose(null) }, icon('close'))),
+    h('div.chips', {}, choice('Fill frame', true), choice('Show all', false)),
+    h('label', {}, across ? 'Left to right' : 'Top to bottom', slide))
+}
+
 function drawInspector() {
   const box = $('inspector'), o = !watching && film().overlays.find((x) => x.id === chosen)
+  const clip = !watching && film().clips.find((c) => c.id === chosen)
+  if (clip) return drawFraming(box, clip)
   box.hidden = !o
   if (!o) return
   if (box.contains(document.activeElement) && box.dataset.of === o.id) return // Don't disturb typing.
@@ -344,6 +362,7 @@ function live(d, box, values = {}, always = false) {
   const f = film(), frame = new DesignFrame(f.width, f.height)
   const fit = () => { const r = box.getBoundingClientRect(), s = Math.min(r.width / f.width, r.height / f.height); Object.assign(frame.element.style, { transform: `scale(${s})`, left: `${(r.width - f.width * s) / 2}px` }) }
   frame.time = d.duration * 0.6
+  frame.sample = true
   box.append(frame.element)
   frame.show(d, values, d.duration)
   requestAnimationFrame(fit)

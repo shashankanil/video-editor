@@ -10,6 +10,9 @@ function value(field, values) {
   return escape(given)
 }
 
+// Stands in for a picture nobody has chosen yet. Only thumbnails show it.
+const SAMPLE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 100"><rect x="3" y="3" width="174" height="94" rx="14" fill="none" stroke="#fff" stroke-width="5"/><text x="90" y="64" fill="#fff" font-family="-apple-system" font-weight="700" font-size="40" text-anchor="middle">Logo</text></svg>')}`
+
 export function page(design, values, duration) {
   const fields = Object.fromEntries(design.fields.map((f) => [f.key, value(f, values)]))
   const body = design.html.replace(/\{\{\s*(\w+)\s*\}\}/g, (whole, key) => fields[key] ?? '')
@@ -37,7 +40,8 @@ export class DesignFrame {
   }
   /** Load a design. Resolves when it can be drawn. */
   show(design, values, duration) {
-    const html = page(design, values, duration)
+    let html = page(design, values, duration)
+    if (this.sample) html = html.replace(/src="data:,"(?!\])/g, () => `src="${SAMPLE}"`)
     if (html === this.html) return this.loaded
     this.html = html
     this.moves = []

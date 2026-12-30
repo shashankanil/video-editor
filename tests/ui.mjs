@@ -102,6 +102,14 @@ await test('scripts and outside pictures in a design do nothing', async () => {
   await agent.tool('remove_design', { placed: designs.at(-1).id })
   await agent.tool('delete_design', { design: made.id })
 })
+await test('a clip can be reframed', async () => {
+  await agent.tool('set_shape', { shape: 'tall' })
+  await page(`const c = document.querySelector('.clip'), r = c.getBoundingClientRect(); c.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + 20, clientY: r.top + 9, bubbles: true, cancelable: true, button: 0 })); dispatchEvent(new PointerEvent('pointerup', { clientX: r.left + 20 }))
+    const s = document.querySelector('#inspector input[type=range]'); s.value = "0.8"; s.dispatchEvent(new Event('change')); await new Promise((r) => setTimeout(r, 400))`)
+  assert.equal((await film()).clips[0].focus, 0.8)
+  assert.equal(await page(`return document.querySelector('#screen video.on').style.objectPosition`), '80% 80%')
+  await agent.tool('undo'); await agent.tool('undo')
+})
 for (const [name, check] of [['assets', '.card img'], ['designs', '#design-grid iframe'], ['agents', '.skill']]) {
   await test(`the ${name} page fills in`, async () => {
     await page(`document.querySelector('[data-go=${name}]').click(); await new Promise((r) => setTimeout(r, 900))`)

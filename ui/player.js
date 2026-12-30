@@ -26,7 +26,7 @@ export class Player extends EventTarget {
   get next() { return this.videos[1 - this.on] }
   get length() { return this.parts.reduce((sum, p) => sum + p.end - p.start, 0) }
 
-  /** parts: [{ asset, start, end }] in seconds of each file. */
+  /** parts: [{ asset, start, end, fill, focus }], with times in seconds of each file. */
   load(parts, time = this.time) {
     this.parts = parts
     if (!parts.length) {
@@ -45,8 +45,10 @@ export class Player extends EventTarget {
       from += length
     }
   }
-  #put(video, asset, at) {
-    const src = `media://localhost/file/${asset}`
+  #put(video, part, at) {
+    const src = `media://localhost/file/${part.asset}`
+    video.style.objectFit = part.fill ? 'cover' : 'contain'
+    video.style.objectPosition = part.fill ? `${part.focus * 100}% ${part.focus * 100}%` : ''
     if (video.getAttribute('src') !== src) video.src = src
     if (Math.abs(video.currentTime - at) > 0.004) video.currentTime = at
   }
@@ -57,7 +59,7 @@ export class Player extends EventTarget {
     this.index = index
     const src = `media://localhost/file/${this.parts[index].asset}`
     if (this.now.getAttribute('src') !== src && this.next.getAttribute('src') === src) this.#swap()
-    this.#put(this.now, this.parts[index].asset, at)
+    this.#put(this.now, this.parts[index], at)
     this.now.classList.add('on')
     if (this.playing) this.#start()
     this.#ready()
@@ -66,7 +68,7 @@ export class Player extends EventTarget {
     this.rolling = null
     this.next.pause()
     const part = this.parts[this.index + 1]
-    if (part) this.#put(this.next, part.asset, part.start)
+    if (part) this.#put(this.next, part, part.start)
   }
   /** Start the next stretch, unseen and silent, so that it is moving when the cut comes. */
   #roll(part) {
@@ -115,7 +117,7 @@ export class Player extends EventTarget {
           this.time = from + part.end - part.start
           const rolling = this.rolling
           this.#swap()
-          if (!rolling) this.#put(this.now, this.parts[this.index].asset, this.parts[this.index].start)
+          if (!rolling) this.#put(this.now, this.parts[this.index], this.parts[this.index].start)
           this.#start()
           this.#ready()
         } else {

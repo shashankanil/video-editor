@@ -13,6 +13,7 @@ description: Turn raw footage into a first cut. Use when the user has clips and 
    - Leave out setup, camera shake and the moment someone reaches for the stop button.
    - Change the size or angle of the shot between neighbours. Two similar shots in a row look like a mistake.
    - Give a new place 3 to 5 seconds. Details need 1.5 to 3.
+   - In a tall or square film, wide clips are cropped. Set `focus` so the subject stays in view, and `fill: false` only when the edges matter.
 5. `look` at the film just before and just after each join. Fix anything that flashes or jumps.
 6. `play` from the start, and tell the user the length, the order and any choice you were unsure about.
 

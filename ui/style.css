@@ -87,6 +87,8 @@ body[data-page=assets] #assets, body[data-page=designs] #designs { display: bloc
 #inspector header, .form header { all: unset; display: flex; justify-content: space-between; align-items: center; font-weight: 600 }
 label { display: grid; gap: 5px; color: var(--soft); font-size: 12px } label input, label select { color: var(--ink); font-size: 13px }
 #inspector input { background: var(--bg) }
+input[type=range] { padding: 0; border: 0; background: none !important; accent-color: var(--pencil) }
+#inspector .chips [aria-pressed=true] { background: var(--hover) }
 input[type=color] { height: 34px; padding: 3px }
 select { background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px }
 .row { display: flex; gap: 8px } .row > * { flex: 1 }

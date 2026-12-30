@@ -29,6 +29,8 @@ fn specs() -> Vec<Spec> {
     let num = |d: &str| json!({"type": "number", "description": d});
     let values = json!({"type": "object", "additionalProperties": {"type": "string"}, "description": "Field key to value. Image fields take an image asset's id."});
     let shape = json!({"type": "string", "enum": ["wide", "tall", "square"], "description": "16:9, 9:16 or 1:1"});
+    let fill = json!({"type": "boolean", "description": "True (usual) fills the frame and crops the picture; false shows all of it with black bars"});
+    let focus = num("When cropped, the part to keep: 0 is the left or top, 0.5 the middle, 1 the right or bottom");
     let field = json!({"type": "object", "required": ["key", "label", "kind", "default"], "properties": {
         "key": text("Used as {{key}} in the HTML"), "label": text("Shown to the user"), "kind": {"type": "string", "enum": ["text", "color", "image"]}, "default": text("Starting value")}});
     vec![
@@ -42,10 +44,11 @@ fn specs() -> Vec<Spec> {
         ("new_film", "Start a new, empty film and open it.", json!({"name": text("Name"), "shape": shape}), &["name"], false),
         ("open_film", "Open another film.", json!({"film": text("Film id")}), &["film"], false),
         ("rename_film", "Rename the open film.", json!({"name": text("Name")}), &["name"], false),
-        ("set_shape", "Change the open film's shape. Clips are fitted inside it.", json!({"shape": shape}), &["shape"], false),
-        ("set_clips", "Replace every clip in the film with this list, in order. Best for a first cut.", json!({"clips": {"type": "array", "items": {"type": "object", "required": ["asset"], "properties": {"asset": text("Video asset id"), "start": num("Start in the source"), "end": num("End in the source")}}}}), &["clips"], false),
+        ("set_shape", "Change the open film's shape. Clips fill it; use frame_clip to choose what stays in view.", json!({"shape": shape}), &["shape"], false),
+        ("set_clips", "Replace every clip in the film with this list, in order. Best for a first cut.", json!({"clips": {"type": "array", "items": {"type": "object", "required": ["asset"], "properties": {"asset": text("Video asset id"), "start": num("Start in the source"), "end": num("End in the source"), "fill": fill, "focus": focus}}}}), &["clips"], false),
         ("add_clip", "Add a stretch of a video to the film.", json!({"asset": text("Video asset id"), "start": num("Start in the source"), "end": num("End in the source"), "index": {"type": "integer", "minimum": 0, "description": "Position in the film; the end if left out"}}), &["asset"], false),
         ("trim_clip", "Set where a clip starts and ends in its source.", json!({"clip": text("Clip id"), "start": num("Start in the source"), "end": num("End in the source")}), &["clip", "start", "end"], false),
+        ("frame_clip", "Choose how a clip sits in the film's frame. Matters when their shapes differ.", json!({"clip": text("Clip id"), "fill": fill, "focus": focus}), &["clip"], false),
         ("move_clip", "Move a clip to another position.", json!({"clip": text("Clip id"), "index": {"type": "integer", "minimum": 0}}), &["clip", "index"], false),
         ("remove_clip", "Remove a clip and close the gap.", json!({"clip": text("Clip id")}), &["clip"], false),
         ("split", "Cut the clip at a film time in two.", json!({"time": num("Film time")}), &["time"], false),
@@ -84,10 +87,10 @@ impl Server {
     }
 }
 
-fn who(context: &RequestContext<RoleServer>) -> String {
-    let info = context.peer.peer_info();
-    let name = info.as_ref().map(|i| i.client_info.title.clone().unwrap_or(i.client_info.name.clone())).unwrap_or_default();
-    match name.as_str() {
+/// An agent's name as people know it.
+fn who(info: Option<&Implementation>) -> String {
+    let name = info.map(|i| i.title.as_deref().unwrap_or(&i.name)).unwrap_or_default();
+    match name {
         "" => "Agent".into(),
         "claude-code" => "Claude Code".into(),
         "codex-mcp-client" => "Codex".into(),
@@ -103,9 +106,7 @@ impl ServerHandler for Server {
     }
 
     async fn on_initialized(&self, context: rmcp::service::NotificationContext<RoleServer>) {
-        if let Some(info) = context.peer.peer_info() {
-            self.0.seen(info.client_info.title.clone().unwrap_or(info.client_info.name.clone()));
-        }
+        self.0.seen(who(context.peer.peer_info().as_ref().map(|i| &i.client_info)));
     }
 
     async fn list_tools(&self, _: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
@@ -117,7 +118,7 @@ impl ServerHandler for Server {
             return Err(ErrorData::invalid_params(format!("no tool named {}", request.name), None));
         }
         let args = Value::Object(request.arguments.unwrap_or_default());
-        let result = match self.0.clone().run(request.name.to_string(), args, who(&context)).await {
+        let result = match self.0.clone().run(request.name.to_string(), args, who(context.peer.peer_info().as_ref().map(|i| &i.client_info))).await {
             Ok(Reply::Text(text)) => CallToolResult::success(vec![ContentBlock::text(text)]),
             Ok(Reply::Json(value)) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
             Ok(Reply::Frames(frames)) => CallToolResult::success(frames.into_iter().flat_map(|(label, jpeg)| {

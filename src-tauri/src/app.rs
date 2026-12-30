@@ -139,7 +139,6 @@ impl App {
     fn changed(&self) { let _ = self.handle.emit("changed", self.view()); }
 
     pub fn seen(&self, agent: String) {
-        let agent: String = agent.chars().filter(|c| !c.is_control()).take(40).collect();
         let mut agents = lock(&self.agents);
         agents.retain(|a| a != &agent);
         agents.insert(0, agent);
@@ -246,7 +245,7 @@ impl App {
             let at = from;
             from += c.length();
             json!({"id": c.id, "asset": c.asset, "name": store.data.asset(&c.asset).map(|a| a.name.as_str()).unwrap_or("missing"),
-                "film_time": [round(at), round(from)], "source_time": [round(c.start), round(c.end)]})
+                "film_time": [round(at), round(from)], "source_time": [round(c.start), round(c.end)], "fill": c.fill, "focus": c.focus})
         }).collect();
         Ok(json!({"id": film.id, "name": film.name, "size": [film.width, film.height], "length": round(film.length()), "clips": clips, "designs": film.overlays}))
     }
@@ -290,7 +289,7 @@ impl App {
                 over.extend(self.renderer.draw(&film, &designs[&o.design], o, &[t - o.at], &folder.0, |_| true).await?);
             }
             let film = film.clone();
-            let jpeg = blocking(move || media::film_frame(&film, &source, source_time, &over)).await?;
+            let jpeg = blocking(move || media::film_frame(&film, &film.clips[index], &source, source_time, &over)).await?;
             frames.push((format!("{t:.2} s"), jpeg));
         }
         Ok(frames)

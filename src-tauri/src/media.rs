@@ -1,7 +1,7 @@
 //! Everything that touches Apple's video frameworks: reading files, grabbing frames, exporting.
 #![allow(deprecated)] // The replacements are asynchronous; these calls already run off the main thread.
 
-use crate::store::{Asset, Film, Kind, new_id};
+use crate::store::{Asset, Clip, Film, Kind, new_id};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use block2::RcBlock;
 use objc2::{AnyThread, rc::Retained, runtime::AnyObject};
@@ -125,35 +125,37 @@ fn picture(path: &Path) -> Option<Retained<CIImage>> {
     unsafe { CIImage::imageWithContentsOfURL(&url) }
 }
 
-/// Fit a picture inside the film's frame on black, then put the designs on top.
-fn compose(source: &CIImage, size: CGSize, designs: &[Retained<CIImage>]) -> Retained<CIImage> {
+/// Put a picture in the film's frame, filling it or whole on black, then the designs on top.
+fn compose(source: &CIImage, size: CGSize, fill: bool, focus: f64, designs: &[Retained<CIImage>]) -> Retained<CIImage> {
     unsafe {
         let full = CGRect::new(CGPoint::new(0.0, 0.0), size);
-        let fit = |image: &CIImage| {
+        let place = |image: &CIImage, fill: bool, focus: f64| {
             let e = image.extent();
-            let s = (size.width / e.size.width).min(size.height / e.size.height);
+            let (x, y) = (size.width / e.size.width, size.height / e.size.height);
+            let s = if fill { x.max(y) } else { x.min(y) };
             let (w, h) = (e.size.width * s, e.size.height * s);
             image.imageByApplyingTransform(CGAffineTransform {
                 a: s, b: 0.0, c: 0.0, d: s,
-                tx: (size.width - w) / 2.0 - e.origin.x * s,
-                ty: (size.height - h) / 2.0 - e.origin.y * s,
+                tx: (size.width - w) * focus - e.origin.x * s,
+                // Core Image counts from the bottom.
+                ty: (size.height - h) * (1.0 - focus) - e.origin.y * s,
             })
         };
         let black = CIImage::imageWithColor(&CIColor::colorWithRed_green_blue(0.0, 0.0, 0.0)).imageByCroppingToRect(full);
-        let mut out = fit(source).imageByCompositingOverImage(&black);
-        for design in designs { out = fit(design).imageByCompositingOverImage(&out); }
+        let mut out = place(source, fill, if fill { focus } else { 0.5 }).imageByCompositingOverImage(&black);
+        for design in designs { out = place(design, false, 0.5).imageByCompositingOverImage(&out); }
         out.imageByCroppingToRect(full)
     }
 }
 
 /// One finished frame of the film, as a JPEG 1280 pixels long at most.
-pub fn film_frame(film: &Film, source: &Path, at: f64, designs: &[PathBuf]) -> Result<Vec<u8>> {
+pub fn film_frame(film: &Film, clip: &Clip, source: &Path, at: f64, designs: &[PathBuf]) -> Result<Vec<u8>> {
     let scale = 1280.0 / film.width.max(film.height) as f64;
     let size = CGSize::new((film.width as f64 * scale).round(), (film.height as f64 * scale).round());
-    let image = grab(source, at, 1280.0, true)?;
+    let image = grab(source, at, 2560.0, true)?;
     let designs: Vec<_> = designs.iter().filter_map(|p| picture(p)).collect();
     unsafe {
-        let out = compose(&CIImage::imageWithCGImage(&image), size, &designs);
+        let out = compose(&CIImage::imageWithCGImage(&image), size, clip.fill, clip.focus, &designs);
         let done = CIContext::context().createCGImage_fromRect(&out, out.extent()).context("can't draw the frame")?;
         encode(&*done, NSBitmapImageFileType::JPEG)
     }
@@ -167,8 +169,8 @@ pub fn export(film: &Film, sources: &[Asset], designs: Vec<Drawn>, to: &Path, st
         let film_asset = AVMutableComposition::composition();
         let picture_track = film_asset.addMutableTrackWithMediaType_preferredTrackID(AVMediaTypeVideo.unwrap(), 0).context("can't start the video track")?;
         let mut sound_track = None;
-        // Where each clip ends, and which way its picture is turned.
-        let mut turns: Vec<(f64, i32)> = vec![];
+        // Where each clip ends, which way its picture is turned, and how it is framed.
+        let mut looks: Vec<(f64, i32, bool, f64)> = vec![];
         let mut now = kCMTimeZero;
         for clip in &film.clips {
             let source = sources.iter().find(|a| a.id == clip.asset).context("a clip's file is not in the library")?;
@@ -190,7 +192,7 @@ pub fn export(film: &Film, sources: &[Asset], designs: Vec<Drawn>, to: &Path, st
                 }
             }
             now = now.add(time(clip.length()));
-            turns.push((now.seconds(), orientation(video.preferredTransform())));
+            looks.push((now.seconds(), orientation(video.preferredTransform()), clip.fill, clip.focus));
         }
 
         let designs = Arc::new(designs);
@@ -198,7 +200,7 @@ pub fn export(film: &Film, sources: &[Asset], designs: Vec<Drawn>, to: &Path, st
         let draw = RcBlock::new(move |request: NonNull<AVAsynchronousCIImageFilteringRequest>| {
             let request = request.as_ref();
             let at = request.compositionTime().seconds();
-            let turn = turns.iter().find(|(end, _)| at < *end - 1e-4).or(turns.last()).map_or(1, |t| t.1);
+            let (_, turn, fill, focus) = *looks.iter().find(|l| at < l.0 - 1e-4).or(looks.last()).expect("a film has clips");
             let source = request.sourceImage().imageByApplyingOrientation(turn);
             let over: Vec<_> = designs.iter().filter_map(|d| d.at(at)).filter_map(|path| {
                 let mut cache = cache.lock().unwrap();
@@ -211,7 +213,7 @@ pub fn export(film: &Film, sources: &[Asset], designs: Vec<Drawn>, to: &Path, st
                     }
                 }
             }).collect();
-            request.finishWithImage_context(&compose(&source, size, &over), None);
+            request.finishWithImage_context(&compose(&source, size, fill, focus, &over), None);
         });
         let look = AVMutableVideoComposition::videoCompositionWithAsset_applyingCIFiltersWithHandler(&film_asset, &draw);
         look.setRenderSize(size);
@@ -245,7 +247,6 @@ pub fn export(film: &Film, sources: &[Asset], designs: Vec<Drawn>, to: &Path, st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::Clip;
     use std::process::Command;
 
     fn make(dir: &Path, name: &str, args: &[&str]) -> Asset {
@@ -253,6 +254,13 @@ mod tests {
         let ok = Command::new("ffmpeg").args(["-v", "error", "-y"]).args(args).arg(&path).status().expect("this test needs ffmpeg").success();
         assert!(ok);
         probe(&path).unwrap()
+    }
+
+    /// The colour of a point in a film, as on or off for red, green and blue.
+    fn pixel_of(film: &Path, at: f64, x: u32, y: u32) -> [u8; 3] {
+        let raw = Command::new("ffmpeg").args(["-v", "error", "-ss", &at.to_string(), "-i", film.to_str().unwrap(), "-frames:v", "1",
+            "-vf", &format!("crop=2:2:{x}:{y},format=rgb24"), "-f", "rawvideo", "-"]).output().unwrap().stdout;
+        [raw[0], raw[1], raw[2]].map(|c| if c > 170 { 1 } else if c < 90 { 0 } else { 9 })
     }
 
     /// Exports two clips of different sizes, one of them turned like a phone video, with a design
@@ -268,20 +276,18 @@ mod tests {
         assert_eq!((red.width, red.height, turned.width, turned.height), (640, 360, 480, 640));
         let logo = make(&dir, "white.png", &["-f", "lavfi", "-i", "color=white@0:s=1080x1920,format=rgba,drawbox=x=0:y=0:w=1080:h=200:c=white@1:t=fill:replace=1", "-frames:v", "1"]);
 
-        let clip = |a: &Asset, start, end| Clip { id: new_id("c"), asset: a.id.clone(), start, end };
+        let clip = |a: &Asset, start, end| Clip { id: new_id("c"), asset: a.id.clone(), start, end, fill: false, focus: 0.5 };
         let film = Film { id: "f".into(), name: "f".into(), width: 1080, height: 1920, clips: vec![clip(&red, 1.0, 2.0), clip(&turned, 0.5, 2.0)], overlays: vec![] };
         let to = dir.join("out.mp4");
         let designs = vec![Drawn { at: 0.5, duration: 1.0, frames: vec![logo.path.clone()] }];
-        export(&film, &[red, turned], designs, &to, &AtomicBool::new(false), |_| ()).unwrap();
+        let halves = make(&dir, "halves.mp4", &["-f", "lavfi", "-i", "color=lime:s=320x360:r=30:d=2", "-f", "lavfi", "-i", "color=blue:s=320x360:r=30:d=2", "-filter_complex", "hstack", "-pix_fmt", "yuv420p"]);
+        let sources = [red, turned, halves];
+        export(&film, &sources, designs, &to, &AtomicBool::new(false), |_| ()).unwrap();
 
         let out = probe(&to).unwrap();
         assert_eq!((out.width, out.height), (1080, 1920));
         assert!((out.duration - 2.5).abs() < 0.05, "{}", out.duration);
-        let pixel = |at: f64, x: u32, y: u32| {
-            let raw = Command::new("ffmpeg").args(["-v", "error", "-ss", &at.to_string(), "-i", to.to_str().unwrap(), "-frames:v", "1",
-                "-vf", &format!("crop=2:2:{x}:{y},format=rgb24"), "-f", "rawvideo", "-"]).output().unwrap().stdout;
-            [raw[0], raw[1], raw[2]].map(|c| if c > 170 { 1 } else if c < 90 { 0 } else { 9 })
-        };
+        let pixel = |at, x, y| pixel_of(&to, at, x, y);
         assert_eq!(pixel(0.2, 540, 960), [1, 0, 0]);
         assert_eq!(pixel(0.2, 540, 100), [0, 0, 0]); // letterbox
         assert_eq!(pixel(0.8, 540, 100), [1, 1, 1]); // design, first clip
@@ -290,6 +296,21 @@ mod tests {
         // Turned clockwise, the stored top (green) is on the right.
         assert_eq!(pixel(1.8, 900, 960), [0, 1, 0]);
         assert_eq!(pixel(1.8, 180, 960), [0, 0, 1]);
+
+        // The same turned clip, filling a wide film: only a band of it fits, and focus chooses which.
+        let wide = |focus| {
+            let clips = vec![Clip { fill: true, focus, ..film.clips[1].clone() }];
+            film_frame(&Film { width: 1920, height: 1080, clips: clips.clone(), ..film.clone() }, &clips[0], &sources[1].path, 1.0, &[]).unwrap()
+        };
+        assert!(wide(0.0).starts_with(&[0xff, 0xd8]));
+        let tall = Film { clips: vec![Clip { fill: true, focus: 1.0, ..clip(&sources[2], 0.0, 1.0) }], ..film.clone() };
+        let to = dir.join("fill.mp4");
+        export(&tall, &sources, vec![], &to, &AtomicBool::new(false), |_| ()).unwrap();
+        assert_eq!(pixel_of(&to, 0.5, 540, 100), [0, 0, 1]); // no bars, and the right side is kept
+        let tall = Film { clips: vec![Clip { focus: 0.0, ..tall.clips[0].clone() }], ..tall };
+        std::fs::remove_file(&to).unwrap();
+        export(&tall, &sources, vec![], &to, &AtomicBool::new(false), |_| ()).unwrap();
+        assert_eq!(pixel_of(&to, 0.5, 540, 100), [0, 1, 0]);
         assert!(frame(&to, 99.0, 320.0, true).unwrap().starts_with(&[0xff, 0xd8]));
         std::fs::remove_dir_all(dir).unwrap();
     }
