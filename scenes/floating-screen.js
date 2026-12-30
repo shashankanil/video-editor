@@ -30,15 +30,15 @@ export default async ({ THREE, scene, camera, values, duration, plane, label, gl
 
   let words
   if (values.title.trim()) {
-    words = label(values.title, { size: .62, weight: 800, color: '#dddbe6' })
-    words.position.set(-1.5, floor + .5, 1.7)
+    words = label(values.title, { size: .62, fit: 4.4, weight: 800, color: '#dddbe6' })
+    words.position.set(0, floor + .5, 1.7)
     scene.add(words)
   }
   glow({ strength: .5, radius: .6, threshold: .85 })
 
   return (t) => {
     stand.rotation.y = -THREE.MathUtils.degToRad(values.turn) * ease(t, 0, duration, 1.25, .75)
-    if (words) { words.position.x = ease(t, .4, 1.8, -3.4, -1.7); words.material.opacity = ease(t, .4, 1.4) }
+    if (words) { words.position.x = words.geometry.parameters.width / 2 + ease(t, .4, 1.8, -3.9, -2.35); words.material.opacity = ease(t, .4, 1.4) }
     camera.position.set(ease(t, 0, duration, -.7, .5), .35, ease(t, 0, duration, 8.4, 7.2))
     camera.lookAt(0, -.15, 0)
   }

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+<radialGradient id="bg" cx="50%" cy="46%" r="72%"><stop offset="0" stop-color="#1b1026"/><stop offset=".55" stop-color="#0c0a16"/><stop offset="1" stop-color="#05050a"/></radialGradient>
+<filter id="far" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="46"/></filter>
+<filter id="near" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="16"/></filter>
+<clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+<g id="frame"><rect x="206" y="262" width="612" height="500" rx="46"/></g>
+<g id="holes"><path d="M275 318h20M366 318h20M457 318h20M548 318h20M639 318h20M730 318h20M275 706h20M366 706h20M457 706h20M548 706h20M639 706h20M730 706h20"/></g>
+<path id="w" d="M300 400Q336 536 392 636Q446 520 512 430Q556 550 620 634Q680 520 736 384"/>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+<g clip-path="url(#tile)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<g stroke="#2de2ff"><g filter="url(#far)" stroke-width="30" opacity=".5"><use href="#frame"/></g><g filter="url(#near)" stroke-width="18" opacity=".8"><use href="#frame"/></g><use href="#frame" stroke-width="13"/><use href="#frame" stroke="#dcfbff" stroke-width="4"/><g stroke-width="34" opacity=".7"><use href="#holes"/></g></g>
+<g stroke="#ff3b5c"><use href="#w" filter="url(#far)" stroke-width="96" opacity=".75"/><use href="#w" filter="url(#near)" stroke-width="66" opacity=".95"/><use href="#w" stroke-width="54"/><use href="#w" stroke="#ff9fae" stroke-width="26"/><use href="#w" stroke="#fff4f5" stroke-width="13"/></g>
+</g>
+<rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#fff" stroke-opacity=".09" stroke-width="4"/>
+</svg>

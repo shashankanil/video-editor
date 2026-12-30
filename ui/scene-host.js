@@ -80,14 +80,17 @@ function helpers(job, renderer, scene, camera) {
       const width = options.width ?? 4
       return panel(map, width, options.height ?? width * h / w, options)
     },
-    async text(words, { size = .5, depth = .1, color = '#ffffff', bevel = .012, material } = {}) {
+    async text(words, { size = .5, fit = Infinity, depth = .1, color = '#ffffff', bevel = .012, material } = {}) {
       const [{ TextGeometry }, { FontLoader }] = await Promise.all([import('three/addons/geometries/TextGeometry.js'), import('three/addons/loaders/FontLoader.js')])
       font ??= new FontLoader().parse(await (await fetch(`${BASE}/ui/lib/three/font.json`)).json())
       const shape = new TextGeometry(String(words), { font, size, depth, curveSegments: 10, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 3 })
       shape.center()
+      shape.computeBoundingBox()
+      const wide = shape.boundingBox.max.x - shape.boundingBox.min.x
+      if (wide > fit) shape.scale(fit / wide, fit / wide, 1)
       return new THREE.Mesh(shape, material ?? new THREE.MeshStandardMaterial({ color, roughness: .35, metalness: .1 }))
     },
-    label(words, { size = .4, color = '#ffffff', font = 'system-ui, -apple-system, sans-serif', weight = 700 } = {}) {
+    label(words, { size = .4, fit = Infinity, color = '#ffffff', font = 'system-ui, -apple-system, sans-serif', weight = 700 } = {}) {
       const paper = document.createElement('canvas'), pen = paper.getContext('2d'), style = `${weight} 200px ${font}`
       pen.font = style
       paper.width = Math.ceil(pen.measureText(words).width) + 40
@@ -97,7 +100,8 @@ function helpers(job, renderer, scene, camera) {
       const map = new THREE.CanvasTexture(paper)
       map.colorSpace = THREE.SRGBColorSpace
       map.anisotropy = 8
-      return panel(map, size * 1.4 * paper.width / paper.height, size * 1.4)
+      const wide = Math.min(fit, size * 1.4 * paper.width / paper.height)
+      return panel(map, wide, wide * paper.height / paper.width)
     },
     async model(name) {
       const info = file(name)

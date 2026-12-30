@@ -1,16 +1,13 @@
 #!/bin/bash
-# Makes the disk image, then checks it by installing from it and exporting a film.
-# tests/package.sh <folder with a library whose open film has clips>
+# Checks a disk image by installing from it and exporting a film.
+# tests/package.sh <image> <folder with a library whose open film has clips>
 set -euo pipefail
 cd "$(dirname "$0")/.."
-home=$(cd "${1:?usage: tests/package.sh <folder>}" && pwd)
-app=src-tauri/target/release/bundle/macos/Workprint.app
+image=${1:?usage: tests/package.sh <image> <folder>}
+home=$(cd "${2:?usage: tests/package.sh <image> <folder>}" && pwd)
 work=$(mktemp -d)
-image=dist/Workprint-$(plutil -extract CFBundleShortVersionString raw $app/Contents/Info.plist)-arm64.dmg
 trap 'kill ${pid:-} 2>/dev/null || true; hdiutil detach -quiet "$work/mnt" 2>/dev/null || true; rm -rf "$work"' EXIT
-mkdir -p dist "$work/in" "$work/mnt"
-ditto $app "$work/in/Workprint.app"; ln -s /Applications "$work/in/Applications"
-hdiutil create -quiet -ov -volname Workprint -srcfolder "$work/in" -format UDZO "$image"
+mkdir "$work/mnt"
 hdiutil verify -quiet "$image"
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$work/mnt" "$image"
 ditto "$work/mnt/Workprint.app" "$work/Workprint.app"
@@ -24,7 +21,7 @@ echo 'return 1' > "$home/eval.js"; sleep .5; test -f "$home/eval.js"; rm "$home/
 ask play '{"time":0}'; sleep 3; ask get_state | grep '"time"'
 echo "app itself: $(($(ps -o rss= -p $pid) / 1024)) MB"
 ask export; start=$SECONDS
-while ask export_status | grep -q running; do sleep .5; done
+while ask export_status | grep -q running; do :; done
 ask export_status; echo "exported in $((SECONDS - start)) s"
 ask export_status | grep -q done
 echo "$image $(du -h "$image" | cut -f1) $(shasum -a 256 "$image" | cut -c1-16)"

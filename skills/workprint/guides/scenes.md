@@ -53,8 +53,8 @@ What it gets:
 | `THREE`, `scene`, `camera`, `renderer` | three.js. The camera looks down from `z = 6`, where the frame is about 6.7 wide and 3.8 high at `z = 0` |
 | `await plane(file, { width, radius, bend, start, speed, opacity })` | A flat panel showing a picture or **playing footage**. `radius` rounds its corners, `bend` curves it (try .3), `start` is seconds into the source |
 | `await texture(file, { start, speed })` | The same picture or footage, to put on your own material |
-| `await text(words, { size, depth, color, bevel })` | Solid 3D letters, centred. Latin letters only |
-| `label(words, { size, color, font, weight })` | Flat, sharp text in any language and font |
+| `await text(words, { size, depth, color, bevel, fit })` | Solid 3D letters, centred. Latin letters only. `fit` is the widest they may get; longer words shrink |
+| `label(words, { size, color, font, weight, fit })` | Flat, sharp text in any language and font |
 | `await model(file)` | A `.glb` model from the library |
 | `glow({ strength, radius, threshold })` | Bright parts shine |
 | `ease(t, from, to, a, b)` | Goes smoothly from `a` at `from` seconds to `b` at `to`, and holds |

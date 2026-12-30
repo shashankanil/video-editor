@@ -33,7 +33,7 @@ for side, name in ((-1, "left"), (1, "right")):
     wp.light((side * 5, -1, 3), target=(0, 1, 1.5), power=160, size=2, color=v[name])
 
 if v["title"].strip():
-    words = wp.text(v["title"], size=.8, depth=.07, location=(0, -1.2, .3), bevel=.012, surface=wp.material((.95, .95, 1), roughness=.3, glow=.7))
+    words = wp.text(v["title"], size=.8, fit=5.8, depth=.07, location=(0, -1.2, .3), bevel=.012, surface=wp.material((.95, .95, 1), roughness=.3, glow=.7))
 
 cam = wp.camera((-2.6, -9.5, 1.5), target=(0, 0, 1.65), lens=38, blur=3.2)
 aim = bpy.data.objects.new("Aim", None)

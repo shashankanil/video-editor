@@ -93,12 +93,16 @@ def plane(key, width=4.0, location=(0, 0, 0), rotation=(math.pi / 2, 0, 0), lit=
         links.new(texture.outputs[0], glow.inputs[0]); links.new(glow.outputs[0], out.inputs[0])
     return give(made, surface)
 
-def text(words, size=1.0, depth=0.1, location=(0, 0, 0), rotation=(math.pi / 2, 0, 0), bevel=0.01, surface=None):
+def text(words, size=1.0, depth=0.1, location=(0, 0, 0), rotation=(math.pi / 2, 0, 0), bevel=0.01, surface=None, fit=None):
     data = bpy.data.curves.new("Text", "FONT"); made = bpy.data.objects.new("Text", data)
     scene.collection.objects.link(made)
     data.body, data.size, data.extrude, data.bevel_depth = words, size, depth, bevel
     data.align_x = data.align_y = "CENTER"
     made.location, made.rotation_euler = location, rotation
+    if fit:
+        bpy.context.view_layer.update()
+        shrink = min(1, fit / max(made.dimensions.x, 1e-6))
+        data.size, data.extrude, data.bevel_depth = size * shrink, depth * shrink, bevel * shrink
     return give(made, surface or material())
 
 def model(key):

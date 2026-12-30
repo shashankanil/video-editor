@@ -24,7 +24,7 @@ wp.move(cam, "location", {0: (-3, -11, 2.4), wp.duration: (2, -9.5, 2)})
 | Name | What it does |
 | --- | --- |
 | `wp.plane(file, width, location, rotation, lit, start)` | A panel showing a picture or playing footage. Bright by itself; `lit=True` makes it take light like paper |
-| `wp.text(words, size, depth, location, surface)` | Solid letters |
+| `wp.text(words, size, depth, location, surface, fit)` | Solid letters. `fit` is the widest they may get; longer words shrink |
 | `wp.material(color, metallic, roughness, glow, alpha)` and `wp.give(thing, material)` | Surfaces. `glow` gives off light |
 | `wp.light(location, target, power, size, color)` | A soft square light |
 | `wp.camera(location, target, lens, blur)` | `blur` is an f-number; lower is blurrier |
@@ -36,7 +36,7 @@ wp.move(cam, "location", {0: (-3, -11, 2.4), wp.duration: (2, -9.5, 2)})
 
 For movement you can't keyframe, define `def frame(t):`. It is called before each frame.
 
-- It renders with EEVEE. Each frame takes a second or so with a graphics card. Keep scenes under 10 seconds.
+- It renders with EEVEE. Each frame takes one to two seconds, so 5 seconds of video takes 3 to 5 minutes. Tell the user before a long one, and keep scenes under 10 seconds.
 - Three lights are enough: a large soft one, a weak one opposite, and a bright one behind the subject.
 - A shiny dark floor makes almost anything look better.
 - Blender runs with no internet and sees no files except the ones in `files`.
