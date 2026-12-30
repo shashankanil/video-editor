@@ -2971,6 +2971,22 @@ code {
   margin: 0;
 }
 
+/* A new thread that shows footage: headline, clips, composer and suggestions share one column, and a
+   window too short for all of them scrolls it. */
+[data-chat-composer-overlay]:has([data-new-thread-footage]) {
+  overflow-y: auto;
+  pointer-events: auto;
+  &::before,
+  &::after {
+    content: "";
+    flex: 1 1 0;
+  }
+  :has(> [data-new-thread-footage]),
+  :has(> [data-new-thread-start]) {
+    position: static;
+  }
+}
+
 @layer components {
   .chat-composer-lane {
     padding-inline-start: calc(

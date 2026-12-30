@@ -28,10 +28,8 @@ function FootageCards({ video }: { readonly video: VideoThread }) {
     <div
       role="group"
       aria-label={gt`Footage for this thread`}
-      className={cn(
-        "pointer-events-auto grid max-h-[max(8rem,calc(50dvh-13.5rem))] gap-3 overflow-y-auto pb-5 [@media(max-height:34rem)]:hidden",
-        media.length === 1 ? "mx-auto w-60 grid-cols-1" : "grid-cols-2 sm:grid-cols-3",
-      )}
+      data-new-thread-footage=""
+      className="pointer-events-auto flex snap-x gap-3 overflow-x-auto [scrollbar-width:thin] overscroll-x-contain pb-5"
     >
       {media.map((item) => {
         const on = !skipped.includes(item.id);
@@ -41,7 +39,13 @@ function FootageCards({ video }: { readonly video: VideoThread }) {
             type="button"
             aria-pressed={on}
             className={cn(
-              "flex min-w-0 cursor-pointer flex-col rounded-xl border bg-card p-1.5 pb-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "flex shrink-0 cursor-pointer snap-start flex-col rounded-xl border bg-card p-1.5 pb-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              // With more than fit, the next one shows that the row goes on.
+              media.length === 1
+                ? "mx-auto w-60"
+                : media.length > 3
+                  ? "w-[44%] sm:w-[30%]"
+                  : "w-[calc((100%-0.75rem)/2)] sm:w-[calc((100%-1.5rem)/3)]",
               on ? "border-foreground" : "border-border hover:border-muted-foreground",
             )}
             onClick={() =>
@@ -100,7 +104,10 @@ export function NewThreadStart(props: {
     video?.composerRef.current?.insertTextAtEnd(text, { ensureLeadingBoundary: true });
   return (
     <>
-      <div className="pointer-events-auto flex flex-wrap justify-center gap-2 pt-1">
+      <div
+        data-new-thread-start=""
+        className="pointer-events-auto flex flex-wrap justify-center gap-2 pt-1"
+      >
         {video === null || video.project.media.length === 0 ? null : (
           <>
             <Button
