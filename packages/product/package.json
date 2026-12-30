@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/product.ts"
+    ".": "./src/product.ts",
+    "./build-plugin": "./src/buildPlugin.ts"
   },
   "devDependencies": {
     "@effect/platform-node": "catalog:",
@@ -11,6 +12,7 @@
     "@t3tools/shared": "workspace:*",
     "@types/node": "catalog:",
     "effect": "catalog:",
+    "generaltranslation": "12.0.0",
     "vite-plus": "catalog:"
   }
 }

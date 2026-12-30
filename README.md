@@ -20,8 +20,8 @@ Video rendering uses [HyperFrames](https://www.npmjs.com/package/hyperframes).
 
 ## Status
 
-Early and under development. There is no download yet: the Mac package has not been tried on a Mac. Parts of
-the app and the documentation still mention T3 Code; that text is being replaced.
+Early and under development. There is no download yet: the Mac package has not been tried on a Mac. The
+documentation and a few messages still mention T3 Code.
 
 ## Documentation
 

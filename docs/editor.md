@@ -31,6 +31,19 @@ Upstream's own tests expect T3 Code's names, so they run with `packages/product/
 through an alias in the Vitest configs. That is why none of them needed editing. The tests in
 `packages/product` run with the real identity and check it shares nothing with T3 Code.
 
+### Our name in T3 Code's text
+
+`packages/product/src/rebrand.ts` holds the rules that turn T3 Code's name, its `t3` command and its
+links into ours. `buildPlugin.ts` applies them while Vite reads the source of the web app, the desktop
+app and the server, so upstream's strings and translation files stay untouched and new ones are
+covered after a merge. A translation is found by a hash of its English text, so the plugin also adds
+the keys for the changed text.
+
+It leaves alone what agents read (`AGENT_CODE` in `buildPlugin.ts`), names that code compares, and the
+commands that install T3 Code's own command line. It is off in tests, and a server started from source
+is not built, so its messages still say T3 Code. `t3Services` in `product.ts` hides what only works
+with T3 Tools' services: usage data, feedback, T3 Connect notifications and the phone app's links.
+
 ### How a project works
 
 A project is a folder: `project.json`, `versions/`, `proposals/`, `questions/`, `footage/`, `jobs/`,
@@ -142,6 +155,11 @@ Most changes are one import and one replaced name.
 | `apps/web/src/branding.ts`, `apps/web/vite.config.ts`, `apps/web/public/manifest.webmanifest`                                                                                                                                         | Window title, start page, web app name, dev port                                                                           |
 | `apps/desktop/scripts/electron-launcher.mjs`, `scripts/build-desktop-artifact.ts`                                                                                                                                                     | Bundle name, id, scheme and file names; a plain DMG background                                                             |
 | `README.md`                                                                                                                                                                                                                           | Says what this fork is, and that it is unofficial                                                                          |
+| `apps/{web,desktop,server}/vite.config.ts`                                                                                                                                                                                            | Put our name in T3 Code's text (see above)                                                                                 |
+| `apps/web/src/components/t3WordmarkPath.ts`, `wrapped/shareCard.ts`                                                                                                                                                                   | Our initial in place of the T3 mark                                                                                        |
+| `settings/SettingsPanels.tsx`, `settings/settingsSearch.ts`, `onboarding/WelcomePage.tsx`, `apps/server/src/serverSettings.ts`, `environment/ServerEnvironment.ts`                                                                    | Hide what needs T3 Tools' services; About says this is an unofficial fork (`ForkNotice.tsx`)                               |
+| `apps/desktop/src/app/DesktopAppIdentity.ts`                                                                                                                                                                                          | The same line in the system's About window                                                                                 |
+| `apps/web/src/i18n/translations/*.json`                                                                                                                                                                                               | Translations of our own messages                                                                                           |
 | `assets/{dev,prod,nightly}`, `apps/web/public` images                                                                                                                                                                                 | Our icon                                                                                                                   |
 
 ### Video
@@ -189,7 +207,10 @@ Each of these is a hook, a slot or a label; what it shows lives in `apps/web/src
 
 ### Still T3 Code
 
-- About a thousand mentions in the app's own text.
+- Messages written by the provider code, which stays identical, and everything agents read.
+- The disk image's background, which shows the T3 mark (`apps/desktop/resources/dmg`), and the phone apps.
+- Pairing links open `app.t3.codes`, and the SSH, WSL and standalone command line installers fetch T3
+  Code's releases.
 - The MCP server is still called `t3-code`; agents' saved permissions use that name.
 - Starting a remote server over SSH installs T3 Code's published server, which has no video tools.
 - `/etc/t3code`, `/Library/Application Support/T3Code` and the Windows registry key for managed

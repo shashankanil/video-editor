@@ -13,4 +13,11 @@ export const product: Product = {
   updateRepository: null,
   telemetryHost: null,
   foreignDataDirectory: ".t3",
+  repositoryUrl: "https://github.com/shashankanil/workprint",
+  t3Services: false,
+  forkOf: {
+    name: "T3 Code",
+    company: "T3 Tools",
+    url: "https://github.com/pingdotgg/t3code",
+  },
 };

@@ -18,4 +18,13 @@ export interface Product {
   readonly telemetryHost: string | null;
   /** Another app's data folder in the user's home, which this one refuses to open. */
   readonly foreignDataDirectory: string | null;
+  /** Home of the source, bug reports, downloads and documentation. */
+  readonly repositoryUrl: string;
+  /**
+   * T3 Tools' own services: its phone apps, privacy policy, usage data and feedback inbox.
+   * False hides them.
+   */
+  readonly t3Services: boolean;
+  /** What this app is an unofficial fork of. Shown in About, and never replaced by rebrand.ts. */
+  readonly forkOf: { readonly name: string; readonly company: string; readonly url: string } | null;
 }

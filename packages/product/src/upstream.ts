@@ -13,4 +13,7 @@ export const product: Product = {
   updateRepository: { owner: "pingdotgg", repo: "t3code" },
   telemetryHost: "https://ingest.t3.codes",
   foreignDataDirectory: null,
+  repositoryUrl: "https://github.com/pingdotgg/t3code",
+  t3Services: true,
+  forkOf: null,
 };

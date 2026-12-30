@@ -1,3 +1,4 @@
+import { product } from "@editor/product";
 import type { McpServerName, McpServerProjectOverride } from "@t3tools/contracts/agentTools";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
@@ -570,6 +571,10 @@ const decodeProviderInstanceIdExit = Schema.decodeUnknownExit(ProviderInstanceId
  * defaults. A file that exists but cannot be read or decoded may hold an opt-out, so it reads with
  * opt-in behaviour off.
  */
+/** Feedback reports go to T3 Tools, so agents of a fork are not asked to write any. */
+const withoutT3Services = (settings: ServerSettings): ServerSettings =>
+  product.t3Services ? settings : { ...settings, agentFeedback: { mode: "off" } };
+
 export const readServerSettingsFromDisk = Effect.gen(function* () {
   const { settingsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -582,7 +587,7 @@ export const readServerSettingsFromDisk = Effect.gen(function* () {
       ),
     ),
   );
-  return managed.applyLocks(settings);
+  return withoutT3Services(managed.applyLocks(settings));
 }).pipe(Effect.withSpan("ServerSettings.readServerSettingsFromDisk"));
 
 type ServerSettingsFileReport =
@@ -1191,7 +1196,7 @@ const make = Effect.gen(function* () {
   // Locks are laid over every settings value that leaves this service, never persisted.
   const toEffective = (settings: ServerSettings) =>
     resolveTextGenerationProvider(
-      managedProviders.applyLimits(managed.applyLocks(settings)),
+      withoutT3Services(managedProviders.applyLimits(managed.applyLocks(settings))),
       managedProviders.isDriverAllowed,
     );
   const writeSemaphore = yield* Semaphore.make(1);

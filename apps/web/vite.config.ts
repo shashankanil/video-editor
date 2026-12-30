@@ -1,5 +1,6 @@
 import { product } from "@editor/product";
 import { upstreamIdentity } from "../../packages/product/src/testAlias";
+import { rebrandPlugin } from "../../packages/product/src/buildPlugin";
 import * as NodeZlib from "node:zlib";
 
 import react from "@vitejs/plugin-react";
@@ -444,6 +445,7 @@ export default defineConfig(({ command, mode }) => {
     assetsInclude: ["**/*.wasm"],
     plugins: [
       bootstrapTitlePlugin(),
+      rebrandPlugin("client"),
       devCompressionPlugin(),
       desktopFrontendPlugin(),
       chunkCycleGuardPlugin(),

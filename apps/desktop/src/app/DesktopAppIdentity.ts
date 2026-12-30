@@ -1,3 +1,4 @@
+import { product } from "@editor/product";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -99,6 +100,11 @@ export const make = Effect.gen(function* () {
       applicationName: environment.displayName,
       applicationVersion: environment.appVersion,
       version: Option.getOrElse(commitHash, () => "unknown"),
+      ...(product.forkOf === null
+        ? {}
+        : {
+            credits: `An unofficial fork of ${product.forkOf.name}. Not affiliated with ${product.forkOf.company}.`,
+          }),
     });
 
     if (environment.platform === "win32") {

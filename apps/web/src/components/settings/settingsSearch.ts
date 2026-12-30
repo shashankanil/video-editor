@@ -1,3 +1,4 @@
+import { product } from "@editor/product";
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
@@ -2227,6 +2228,13 @@ export function filterAvailableSettingsSearchItems(
   );
 }
 
+const T3_SERVICE_SETTINGS: ReadonlySet<string> = new Set([
+  "telemetry",
+  "mobile-app",
+  "privacy-policy",
+  "host-request-notifications",
+]);
+
 /** The settings that exist on this platform and app channel. */
 export function settingsForThisPlatform(
   items: ReadonlyArray<SettingsSearchItem>,
@@ -2234,6 +2242,7 @@ export function settingsForThisPlatform(
   const platform = typeof navigator === "undefined" ? "" : navigator.platform;
   return items.filter(
     (item) =>
+      (product.t3Services || !T3_SERVICE_SETTINGS.has(item.id)) &&
       (isElectron || item.desktopOnly !== true) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&
