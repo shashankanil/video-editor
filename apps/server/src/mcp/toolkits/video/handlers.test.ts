@@ -1,6 +1,6 @@
 // The video tools through their real access declarations and the real VideoEditor, over real files.
 import * as VideoEditor from "@editor/video/VideoEditor";
-import { makeClip, mediaTools } from "@editor/video/testing";
+import { layerRenderBrowser, makeClip, mediaTools } from "@editor/video/testing";
 import type { Change } from "@editor/video-contract/project";
 import { assert, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -71,6 +71,7 @@ const asThread = Effect.fnUntraced(function* (runtimeMode: RuntimeMode) {
 });
 
 const layer = VideoEditor.layer.pipe(
+  Layer.provide(layerRenderBrowser()),
   Layer.provideMerge(McpToolkitSupport.makeMcpTestBaseLayer({ name: "video-tools" })),
 );
 

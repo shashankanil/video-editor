@@ -44,6 +44,7 @@ export interface VideoThread extends VideoThreadStores {
   readonly cut: CutView | null;
   readonly agentName: string;
   readonly working: boolean;
+  readonly canOperate: boolean;
   /** The user may edit now: they are allowed to, and no agent is in the middle of a turn. */
   readonly canEdit: boolean;
   /** Folder of the video project inside the workspace, with its slash, for mentions. */
@@ -175,6 +176,7 @@ export function VideoThreadProvider(props: {
           cut: summary === null ? null : cut,
           agentName: props.agentName,
           working: props.working,
+          canOperate,
           canEdit: canOperate && !props.working,
           mentionPrefix: relativePrefix(workspaceRoot, project.directory),
           composerRef: props.composerRef,

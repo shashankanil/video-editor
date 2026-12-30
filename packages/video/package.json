@@ -5,6 +5,8 @@
   "exports": {
     "./edit": "./src/edit.ts",
     "./mediaTools": "./src/mediaTools.ts",
+    "./RenderBrowser": "./src/RenderBrowser.ts",
+    "./toolPaths": "./src/toolPaths.ts",
     "./VideoEditor": "./src/VideoEditor.ts",
     "./renderWorker": "./src/renderWorker.ts",
     "./testing": "./src/testing.ts"

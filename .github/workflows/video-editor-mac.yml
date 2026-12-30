@@ -44,19 +44,19 @@ jobs:
           toolchain: stable
           targets: aarch64-apple-darwin
 
-      - name: Restore ffmpeg and the render browser
+      - name: Restore ffmpeg
         id: media_tools
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/video/node_modules/.cache/media-tools
           key: media-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/video/scripts/build-media-tools.mjs') }}
 
-      - name: Build ffmpeg and fetch the render browser
+      - name: Build ffmpeg
         if: steps.media_tools.outputs.cache-hit != 'true'
         run: node packages/video/scripts/build-media-tools.mjs --output "$RUNNER_TEMP/media-tools"
 
       # Saved here, so a failure further down does not cost another build.
-      - name: Save ffmpeg and the render browser
+      - name: Save ffmpeg
         if: steps.media_tools.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

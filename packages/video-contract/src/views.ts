@@ -171,6 +171,26 @@ export const RenderJob = Schema.Struct({
 });
 export type RenderJob = typeof RenderJob.Type;
 
+/** The program that turns a cut into a video file. The app gets it when the user first needs it. */
+export const Renderer = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("ready") }),
+  Schema.Struct({
+    status: Schema.Literal("missing"),
+    /** Size of the download, and the host it comes from. */
+    bytes: Schema.Int,
+    from: Schema.String,
+    /** Why the last download failed. Written to be shown. */
+    error: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    status: Schema.Literal("downloading"),
+    bytes: Schema.Int,
+    received: Schema.Int,
+  }),
+  Schema.Struct({ status: Schema.Literal("unpacking") }),
+]);
+export type Renderer = typeof Renderer.Type;
+
 /** Sent whenever anything in the project changes. Read a cut again when its `version` moves. */
 export const ProjectView = Schema.Struct({
   directory: Schema.String,
@@ -182,6 +202,8 @@ export const ProjectView = Schema.Struct({
   cuts: Schema.Array(CutSummary),
   /** Newest first. */
   jobs: Schema.Array(RenderJob),
+  /** Until it is ready, unfinished jobs wait for it. */
+  renderer: Renderer,
   /** Goes up with every change, including ones no summary shows. */
   revision: Schema.Int,
 });

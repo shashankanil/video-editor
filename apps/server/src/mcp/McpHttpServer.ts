@@ -98,7 +98,7 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
-import * as VideoEditor from "@editor/video/VideoEditor";
+import { layerVideoEditor } from "../video/renderBrowser.ts";
 import { VideoToolkit } from "./toolkits/video/tools.ts";
 import * as VideoHandlers from "./toolkits/video/handlers.ts";
 import { HomeWidgetToolkit } from "./toolkits/homeWidgets/tools.ts";
@@ -1739,7 +1739,7 @@ const layerHomeWidgetToolkit = Layer.unwrap(
 );
 
 const layerVideoToolkit = servedToolkitRegistration(VideoToolkit, VideoHandlers.layer).pipe(
-  Layer.provide(VideoEditor.layer),
+  Layer.provide(layerVideoEditor),
 );
 
 export const layerProjectRegistration = servedToolkitRegistration(

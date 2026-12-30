@@ -1,8 +1,12 @@
 /** Test footage, generated locally. */
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+import * as RenderBrowser from "./RenderBrowser.ts";
 
 /** Whether ffmpeg, ffprobe and a render browser are set up on this machine. */
 export const mediaTools = HostProcess.Environment.pipe(
@@ -11,6 +15,27 @@ export const mediaTools = HostProcess.Environment.pipe(
     browser: Boolean(env.HYPERFRAMES_BROWSER_PATH),
   })),
 );
+
+/** The render browser set up on this machine. When "missing", installing it only reveals it. */
+export const layerRenderBrowser = (start: "installed" | "missing" = "installed") =>
+  Layer.effect(
+    RenderBrowser.RenderBrowser,
+    Effect.gen(function* () {
+      const env = yield* HostProcess.Environment;
+      let installed = start === "installed";
+      return yield* RenderBrowser.make({
+        bytes: 100,
+        from: "example.com",
+        installed: Effect.sync(() =>
+          installed ? Option.some(env.HYPERFRAMES_BROWSER_PATH ?? "no-browser") : Option.none(),
+        ),
+        install: () =>
+          Effect.sync(() => {
+            installed = true;
+          }),
+      });
+    }),
+  );
 
 export const ffmpeg = Effect.fnUntraced(function* (...args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;

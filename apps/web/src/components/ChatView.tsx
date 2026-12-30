@@ -380,6 +380,7 @@ import {
 import { videoEnvironment } from "~/state/video";
 import { NewThreadFootage, NewThreadStart, ThreadCutLabel } from "./video/NewThread";
 import { addOpeningFootage, openQuestionOf } from "./video/beforeSend";
+import { RendererDialog } from "./video/RendererDialog";
 import { VideoThreadProvider } from "./video/videoThread";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
@@ -5132,6 +5133,7 @@ export default function ChatView(props: ChatViewProps) {
         sendMessage={sendVideoMessage}
       >
         {content}
+        <RendererDialog />
       </VideoThreadProvider>
     </FileMetadataThreadProvider>
   );

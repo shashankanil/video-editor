@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -20,7 +21,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { makeClip, mediaTools } from "./testing.ts";
+import { layerRenderBrowser, makeClip, mediaTools } from "./testing.ts";
 import * as VideoEditor from "./VideoEditor.ts";
 
 const THREAD = "thread-1";
@@ -77,9 +78,43 @@ const project = Effect.gen(function* () {
   return { editor, directory, cutId };
 });
 
-const layer = VideoEditor.layer.pipe(
-  Layer.provide(SecureRandom.layerWebCrypto),
-  Layer.provideMerge(NodeServices.layer),
+const layerWith = (browser: "installed" | "missing") =>
+  VideoEditor.layer.pipe(
+    Layer.provide(layerRenderBrowser(browser)),
+    Layer.provide(SecureRandom.layerWebCrypto),
+    Layer.provideMerge(NodeServices.layer),
+  );
+const layer = layerWith("installed");
+
+it.effect("an export waits for the user's answer about the render browser", () =>
+  Effect.gen(function* () {
+    const { editor, directory, cutId } = yield* project;
+    const start = (cut: string) =>
+      editor.startRender(directory, { kind: "preview", cutId: cut, proposalIds: [] });
+    const stageOf = (id: string) =>
+      editor.watch(directory).pipe(
+        Stream.map(({ jobs }) => jobs.find((job) => job.id === id)),
+        Stream.filter((job) => job !== undefined && job.stage !== "Waiting"),
+        Stream.runHead,
+        Effect.map(Option.getOrUndefined),
+      );
+
+    const refused = yield* start(MAIN_CUT);
+    assert.include(yield* stageOf(refused.id), { status: "waiting" });
+    assert.include((yield* stageOf(refused.id))?.stage, "allow a one-time download");
+    assert.strictEqual((yield* editor.read(directory)).renderer.status, "missing");
+    const cancelled = yield* editor.cancelRender(directory, refused.id);
+    assert.strictEqual(cancelled.status, "cancelled");
+    assert.include(cancelled.error, "Cancelled before");
+
+    const allowed = yield* start(cutId);
+    yield* stageOf(allowed.id);
+    yield* editor.installRenderer;
+    // The clip has no file, so failing shows that the render began.
+    const ended = yield* editor.awaitRender(directory, allowed.id);
+    assert.strictEqual(ended.status, "failed");
+    assert.strictEqual((yield* editor.read(directory)).renderer.status, "ready");
+  }).pipe(Effect.provide(layerWith("missing")), Effect.scoped),
 );
 
 it.layer(layer)("VideoEditor cuts", (it) => {

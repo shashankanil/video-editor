@@ -36,4 +36,6 @@ export const VIDEO_WRITE_RPC_SCOPES = {
   "video.answerQuestion": AuthOrchestrationOperateScope,
   "video.startRender": AuthOrchestrationOperateScope,
   "video.cancelRender": AuthOrchestrationOperateScope,
+  "video.installRenderer": AuthOrchestrationOperateScope,
+  "video.cancelRendererInstall": AuthOrchestrationOperateScope,
 } as const satisfies Record<`video.${string}`, AuthEnvironmentScope>;

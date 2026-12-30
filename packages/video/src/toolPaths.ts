@@ -1,4 +1,4 @@
-/** Where ffmpeg, ffprobe and the render browser are. */
+/** Where ffmpeg and ffprobe are, and the render browser a developer chose. */
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -7,13 +7,14 @@ import * as Path from "effect/Path";
 export interface ToolPaths {
   readonly ffmpeg: string;
   readonly ffprobe: string;
+  /** Undefined means the one the app downloads, always so in a packaged app. */
   readonly browser: string | undefined;
   /** The copies inside a packaged app. Their ffmpeg has no libx264. */
   readonly bundled: boolean;
 }
 
 /**
- * A packaged app always uses its own copies, so nothing in a tester's shell can change them.
+ * A packaged app always uses its own copies, so nothing in a user's shell can change them.
  * Running from source uses the HYPERFRAMES_* variables, and PATH for ffmpeg.
  */
 export const toolPathsFor = Effect.fn("VideoEditor.toolPathsFor")(function* (moduleUrl: string) {
@@ -29,7 +30,7 @@ export const toolPathsFor = Effect.fn("VideoEditor.toolPathsFor")(function* (mod
       return {
         ffmpeg,
         ffprobe: path.join(folder, "ffprobe"),
-        browser: path.join(folder, "render-browser", "chrome-headless-shell"),
+        browser: undefined,
         bundled: true,
       } satisfies ToolPaths;
   }

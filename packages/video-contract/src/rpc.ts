@@ -198,5 +198,8 @@ export const videoRpcs = <AuthorizationError extends Schema.Top>(
       success: RenderJob,
       error,
     }),
+    /** Starts the download that renders wait for. Ask the user first. Follow it in `video.watch`. */
+    Rpc.make("video.installRenderer", { payload: {}, success: Schema.Void, error }),
+    Rpc.make("video.cancelRendererInstall", { payload: {}, success: Schema.Void, error }),
   ] as const;
 };

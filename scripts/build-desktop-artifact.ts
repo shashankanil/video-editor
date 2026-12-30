@@ -1169,7 +1169,7 @@ export const LINUX_REQUIRED_RESOURCE_EXECUTABLES = [
 export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
 ] as const;
-// ffmpeg, ffprobe and the render browser of the video editor.
+// ffmpeg and ffprobe of the video editor.
 const MAC_MEDIA_TOOLS_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/media-tools", to: "media-tools" },
 ] as const;
@@ -2703,7 +2703,7 @@ const stageMediaTools = Effect.fn("stageMediaTools")(function* (input: {
       ],
       { cwd: input.repoRoot },
     ),
-    { label: "build ffmpeg and fetch the render browser", verbose: input.verbose },
+    { label: "build ffmpeg", verbose: input.verbose },
   );
 });
 

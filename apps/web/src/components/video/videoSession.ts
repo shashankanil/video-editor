@@ -45,6 +45,8 @@ export interface VideoSession {
   readonly skippedMedia: ReadonlyArray<string>;
   /** The name this app gave the thread's cut, so a later title can replace it. */
   readonly givenName: string | null;
+  /** Renders the user has closed the download question for. */
+  readonly rendererHiddenFor: ReadonlyArray<string>;
 }
 
 export interface VideoThreadStores {
@@ -71,6 +73,7 @@ export function videoStoresOf(threadKey: string): VideoThreadStores {
       compared: null,
       skippedMedia: [],
       givenName: null,
+      rendererHiddenFor: [],
     })),
   };
   stores.set(threadKey, created);

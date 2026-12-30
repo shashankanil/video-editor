@@ -1,4 +1,5 @@
 // The screens' calls through the app's own RPC group and authorization, over real files.
+import { layerRenderBrowser } from "@editor/video/testing";
 import * as VideoEditor from "@editor/video/VideoEditor";
 import type { Change } from "@editor/video-contract/project";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -36,6 +37,7 @@ const reasonOf = <A, E extends { readonly _tag: string }>(call: Effect.Effect<A,
   );
 
 const layer = VideoEditor.layer.pipe(
+  Layer.provide(layerRenderBrowser()),
   Layer.provide(SecureRandom.layerWebCrypto),
   Layer.provideMerge(NodeServices.layer),
 );

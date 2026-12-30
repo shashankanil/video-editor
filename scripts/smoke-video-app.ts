@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-timers, t3code/no-global-process-runtime -- standalone script with no Effect runtime: drives the packaged app on the machine that built it
 // Uses a packaged app the way a tester would: imports a clip, cuts a word, exports the film and
-// checks the file. Fails when the app needs an ffmpeg or a browser that is not inside it.
+// checks the file. Lets the app download its render browser from Google, as a user would. Fails when
+// the app needs an ffmpeg that is not inside it, or carries any file of Google Chrome.
 //
 //   node scripts/smoke-video-app.ts --app "/Applications/Workprint.app" --artifacts-dir out
 import * as NodeAssert from "node:assert/strict";
@@ -79,10 +80,49 @@ function checkSignatures() {
   NodeAssert.doesNotMatch(text, /invalid|modified|sealed|not signed at all|damaged/i);
 }
 
+interface AsarFolder {
+  readonly files?: Readonly<Record<string, AsarFolder>>;
+}
+function* asarNames(folder: AsarFolder): Generator<string> {
+  for (const [entry, inner] of Object.entries(folder.files ?? {})) {
+    yield entry;
+    yield* asarNames(inner);
+  }
+}
+/** Google's terms do not let us hand on its build, so nothing of it may be in the package. */
+function checkNoChrome() {
+  // Puppeteer's own source files carry the browser's name.
+  const isChromeName = (file: string) =>
+    /headless[-_ ]shell|google[-_ ]?chrome/i.test(file) && !/\.[cm]?[jt]s(\.map)?$/.test(file);
+  const root = mac ? app : NodePath.dirname(app);
+  const inside = [...files(root)];
+  const archive = NodePath.join(resources, "app.asar");
+  const descriptor = NodeFS.openSync(archive, "r");
+  const size = Buffer.alloc(16);
+  NodeFS.readSync(descriptor, size, 0, 16, 0);
+  const header = Buffer.alloc(size.readUInt32LE(12));
+  NodeFS.readSync(descriptor, header, 0, header.length, 16);
+  NodeFS.closeSync(descriptor);
+  const packed = [...asarNames(JSON.parse(header.toString("utf8")))];
+  NodeAssert.ok(packed.length > 100, "The app's archive could not be read.");
+  const found = [
+    ...inside.filter(
+      (file) =>
+        isChromeName(NodePath.relative(root, file)) ||
+        (NodePath.basename(file) === "ABOUT" &&
+          NodeFS.readFileSync(file, "utf8").startsWith("Google Chrome")),
+    ),
+    ...packed.filter(isChromeName),
+  ];
+  NodeAssert.deepEqual(found, [], "Files of Google Chrome are inside the app.");
+  console.log(`None of the app's ${inside.length + packed.length} files is from Google Chrome.`);
+}
+
 const home = NodeFS.realpathSync(
   NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "video-app-check-")),
 );
 const base = NodePath.join(home, "data");
+const downloaded = NodePath.join(base, "render-browser");
 const project = NodePath.join(home, "boats");
 const clip = NodePath.join(home, "talk.mp4");
 const traps = NodePath.join(home, "traps");
@@ -249,8 +289,17 @@ async function makeFilm(page: Page) {
 
   await button("Export").click();
   await page.getByText("720p").click();
-  const started = performance.now();
   await page.getByRole("dialog").getByRole("button", { name: "Export" }).click();
+  const question = page.getByRole("dialog", { name: "Exporting needs one download" });
+  await question.getByText("from storage.googleapis.com").waitFor();
+  await shot(page, "download");
+  NodeAssert.ok(!NodeFS.existsSync(downloaded), "The app downloaded before it was allowed to.");
+  let started = performance.now();
+  await question.getByRole("button", { name: "Download", exact: true }).click();
+  await question.getByRole("progressbar").waitFor();
+  await question.waitFor({ state: "hidden", timeout: 300_000 });
+  console.log(`The download took ${Math.round((performance.now() - started) / 1000)} s.`);
+  started = performance.now();
   await button("Play export").waitFor({ timeout: 600_000 });
   console.log(`The export took ${Math.round((performance.now() - started) / 1000)} s.`);
   await shot(page, "exported");
@@ -282,6 +331,7 @@ let child: NodeChildProcess.ChildProcess | undefined;
 let browser: Browser | undefined;
 let page: Page | undefined;
 try {
+  checkNoChrome();
   if (mac) checkSignatures();
   prepare();
   child = NodeChildProcess.spawn(
@@ -298,17 +348,20 @@ try {
   watch.stop();
   checkExport();
 
-  const outside = [...watch.seen].filter((program) => !program.startsWith(`${tools}/`));
+  const outside = [...watch.seen].filter(
+    (program) => !program.startsWith(`${tools}/`) && !program.startsWith(`${downloaded}/`),
+  );
   console.log("Tools the app started:", [...watch.seen]);
   NodeAssert.deepEqual(outside, [], "The app used tools from this machine.");
+  NodeAssert.ok(watch.seen.has(tool("ffmpeg")), "The app's own ffmpeg was not seen running.");
   NodeAssert.ok(
-    ["ffmpeg", "render-browser/chrome-headless-shell"].every((file) =>
-      watch.seen.has(tool(file)),
-    ),
-    "The app's own ffmpeg and browser were not seen running.",
+    [...watch.seen].some((program) => program.startsWith(`${downloaded}/`)),
+    "The downloaded browser was not seen running.",
   );
   NodeAssert.ok(!NodeFS.existsSync(trapped), "The app reached for a tool on PATH.");
-  console.log("The packaged app imported, cut and exported a film with its own tools.");
+  console.log(
+    "The packaged app imported, cut and exported a film with its own tools and the browser it downloaded.",
+  );
 } catch (error) {
   process.exitCode = 1;
   console.error(error);

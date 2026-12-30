@@ -49,6 +49,7 @@ import * as Compare from "./compare.ts";
 import { compositionHtml, frameSize } from "./composition.ts";
 import * as Edit from "./edit.ts";
 import * as MediaTools from "./mediaTools.ts";
+import * as RenderBrowser from "./RenderBrowser.ts";
 
 type Operation<A> = Effect.Effect<A, VideoEditorError>;
 
@@ -195,6 +196,9 @@ export class VideoEditor extends Context.Service<
     readonly cancelRender: (directory: string, jobId: string) => Operation<RenderJob>;
     /** The job once it is done, failed or cancelled. */
     readonly awaitRender: (directory: string, jobId: string) => Operation<RenderJob>;
+    /** Starts the download that renders wait for. Only on the user's own word, never an agent's. */
+    readonly installRenderer: Effect.Effect<void>;
+    readonly cancelRendererInstall: Effect.Effect<void>;
   }
 >()("@editor/video/VideoEditor") {}
 
@@ -247,6 +251,9 @@ const fileSafe = (name: string) =>
 const USER: Author = { kind: "user" };
 const isFinished = ({ status }: RenderJob) => status !== "waiting" && status !== "running";
 const CANCELLED = { status: "cancelled", stage: "Cancelled" } as const;
+/** Agents read this when their export takes long, and pass it on. */
+const NEEDS_RENDERER =
+  "Waiting for the user to allow a one-time download in the app. The export starts by itself afterwards.";
 /** Notes say why; two cuts that only differ there are the same film. */
 const film = ({ notes: _notes, ...content }: CutContent) => content;
 
@@ -261,6 +268,7 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const browser = yield* RenderBrowser.RenderBrowser;
   const scope = yield* Effect.scope;
   const locks = yield* KeyedLock.make<string>();
   const oneRender = yield* Semaphore.make(1);
@@ -586,6 +594,7 @@ export const make = Effect.gen(function* () {
       media: project.media,
       cuts,
       jobs: yield* readJobs(directory),
+      renderer: yield* browser.state,
       revision: revisions.get(yield* keyOf(directory)) ?? 0,
     } satisfies ProjectView;
   });
@@ -1377,6 +1386,7 @@ export const make = Effect.gen(function* () {
     directory: string,
     project: Project,
     html: string,
+    browserPath: string,
     outputPath: string,
     quality: "draft" | "high",
     onProgress: (progress: { readonly percent: number; readonly stage: string }) => void,
@@ -1390,7 +1400,14 @@ export const make = Effect.gen(function* () {
       Effect.mapError(toStorageError),
       Effect.andThen(
         MediaTools.render(
-          { projectDir: directory, entryFile, outputPath: partial, fps: project.fps, quality },
+          {
+            projectDir: directory,
+            entryFile,
+            outputPath: partial,
+            fps: project.fps,
+            quality,
+            browserPath,
+          },
           onProgress,
         ).pipe(Effect.provide(services)),
       ),
@@ -1473,7 +1490,7 @@ export const make = Effect.gen(function* () {
         const stop = fiber === undefined ? Effect.void : Fiber.interrupt(fiber);
         // Interrupting work that never began runs none of its cleanup.
         return Effect.andThen(stop, () =>
-          isFinished(running.job) ? Effect.void : finish(CANCELLED),
+          isFinished(running.job) ? Effect.void : finish(stopped()),
         );
       }),
     };
@@ -1484,6 +1501,10 @@ export const make = Effect.gen(function* () {
     const update = (change: Partial<RenderJob>) => {
       running.job = { ...running.job, ...change };
     };
+    const stopped = () =>
+      asked
+        ? { ...CANCELLED, error: "Cancelled before the app had the download that rendering needs." }
+        : CANCELLED;
     let announced = 0;
     const finish = Effect.fnUntraced(function* (change: Partial<RenderJob>) {
       update(change);
@@ -1491,7 +1512,19 @@ export const make = Effect.gen(function* () {
       yield* Deferred.succeed(running.finished, running.job);
       yield* announce(directory);
     });
-    const work = Effect.gen(function* () {
+    let asked = false;
+    const getBrowser = Effect.gen(function* () {
+      if ((yield* browser.state).status !== "ready") {
+        asked = true;
+        update({ stage: NEEDS_RENDERER });
+        yield* announce(directory);
+      }
+      const executable = yield* browser.executable;
+      asked = false;
+      update({ stage: "Waiting" });
+      return executable;
+    });
+    const work = Effect.fnUntraced(function* (browserPath: string) {
       update({ status: "running", stage: "Starting" });
       yield* announce(directory);
       const tick = (progress: { readonly percent: number; readonly stage: string }) => {
@@ -1503,7 +1536,15 @@ export const make = Effect.gen(function* () {
         PubSub.publishUnsafe(changed, key);
       };
       const quality = exporting ? "high" : "draft";
-      const { warnings } = yield* renderFile(directory, project, html, outputPath, quality, tick);
+      const { warnings } = yield* renderFile(
+        directory,
+        project,
+        html,
+        browserPath,
+        outputPath,
+        quality,
+        tick,
+      );
       const facts = yield* MediaTools.probe(outputPath).pipe(Effect.provide(services));
       const { size } = yield* fs.stat(outputPath).pipe(Effect.mapError(toStorageError));
       yield* finish({
@@ -1516,10 +1557,10 @@ export const make = Effect.gen(function* () {
         length: facts.duration,
       });
     });
-    fiber = yield* work.pipe(
-      oneRender.withPermit,
+    fiber = yield* getBrowser.pipe(
+      Effect.flatMap((browserPath) => oneRender.withPermit(work(browserPath))),
       Effect.catch((error) => finish({ status: "failed", stage: "Failed", error: error.message })),
-      Effect.onInterrupt(() => finish(CANCELLED)),
+      Effect.onInterrupt(() => finish(stopped())),
       Effect.forkIn(scope),
     );
     return running.job;
@@ -1548,6 +1589,15 @@ export const make = Effect.gen(function* () {
     const running = yield* findJob(directory, jobId);
     return running.finished === undefined ? running.job : yield* Deferred.await(running.finished);
   });
+
+  yield* browser.changes.pipe(
+    Stream.runForEach(() =>
+      Effect.forEach(jobs, ([key, projectJobs]) =>
+        [...projectJobs.values()].some(({ job }) => !isFinished(job)) ? announce(key) : Effect.void,
+      ),
+    ),
+    Effect.forkIn(scope),
+  );
 
   const serial =
     <Args extends ReadonlyArray<unknown>, A>(
@@ -1618,6 +1668,8 @@ export const make = Effect.gen(function* () {
     startRender: serial(startRender),
     cancelRender,
     awaitRender,
+    installRenderer: browser.install,
+    cancelRendererInstall: browser.cancelInstall,
   });
 });
 

@@ -41,7 +41,7 @@ it.layer(NodeServices.layer)("toolPaths", (it) => {
         assert.deepStrictEqual(yield* packaged(archive), {
           ffmpeg: path.join(tools, "ffmpeg"),
           ffprobe: path.join(tools, "ffprobe"),
-          browser: path.join(tools, "render-browser/chrome-headless-shell"),
+          browser: undefined,
           bundled: true,
         });
     }).pipe(Effect.scoped, Effect.provideService(HostProcess.Environment, environment)),

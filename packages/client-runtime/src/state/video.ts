@@ -14,12 +14,12 @@ import {
   createEnvironmentSubscriptionAtomFamily,
 } from "./runtime.ts";
 
-/** A render reports progress several times a second; nothing else about the project moved. */
-const sameApartFromJobs = (left: ProjectView, right: ProjectView) =>
-  left.jobs !== right.jobs &&
-  JSON.stringify(left.jobs) !== JSON.stringify(right.jobs) &&
-  JSON.stringify({ ...left, jobs: null, revision: 0 }) ===
-    JSON.stringify({ ...right, jobs: null, revision: 0 });
+const rendering = ({ jobs, renderer }: ProjectView) => JSON.stringify([jobs, renderer]);
+const film = (project: ProjectView) =>
+  JSON.stringify({ ...project, jobs: null, renderer: null, revision: 0 });
+/** A render or its download reports progress often; nothing else about the project moved. */
+const onlyRendering = (left: ProjectView, right: ProjectView) =>
+  rendering(left) !== rendering(right) && film(left) === film(right);
 
 export function createVideoEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -55,7 +55,7 @@ export function createVideoEnvironmentAtoms<R, E>(
       idleTtlMs: 30_000,
       subscribe: (input: Parameters<typeof request<Tag>>[1] & { readonly directory: string }) =>
         subscribe("video.watch", { directory: input.directory }).pipe(
-          Stream.changesWith(sameApartFromJobs),
+          Stream.changesWith(onlyRendering),
           Stream.switchMap(() =>
             // One that fails, such as a proposal answered meanwhile, leaves what is on screen.
             Stream.fromEffect(request(tag, input).pipe(Effect.option)),
@@ -159,6 +159,14 @@ export function createVideoEnvironmentAtoms<R, E>(
     cancelRender: createEnvironmentRpcCommand(runtime, {
       label: "video:cancel-render",
       tag: "video.cancelRender",
+    }),
+    installRenderer: createEnvironmentRpcCommand(runtime, {
+      label: "video:install-renderer",
+      tag: "video.installRenderer",
+    }),
+    cancelRendererInstall: createEnvironmentRpcCommand(runtime, {
+      label: "video:cancel-renderer-install",
+      tag: "video.cancelRendererInstall",
     }),
   };
 }

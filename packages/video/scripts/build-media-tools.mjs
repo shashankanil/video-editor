@@ -1,6 +1,5 @@
 /**
- * Puts ffmpeg, ffprobe and the render browser, with their licences, in one folder for the packaged
- * app. docs/editor.md says why ffmpeg is built here. Everything downloaded is pinned by its hash.
+ * Puts ffmpeg and ffprobe, with their licences, in one folder for the packaged app. docs/editor.md says why ffmpeg is built here. Everything downloaded is pinned by its hash.
  *
  *   node packages/video/scripts/build-media-tools.mjs --output <folder>
  *
@@ -25,19 +24,10 @@ const LIBVPX = {
   url: "https://github.com/webmproject/libvpx/archive/refs/tags/v1.17.0.tar.gz",
   sha256: "1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a",
 };
-const BROWSER_VERSION = "158.0.8127.107";
-const browserUrl = (platform) =>
-  `https://storage.googleapis.com/chrome-for-testing-public/${BROWSER_VERSION}/${platform}/chrome-headless-shell-${platform}.zip`;
-
-// Chrome 158 needs macOS 13 as well.
 const MACOS_MINIMUM = "13.0";
 
 const TARGETS = {
   "darwin-arm64": {
-    browser: {
-      url: browserUrl("mac-arm64"),
-      sha256: "9ab7c86e4bee7ad5d0d6ae4eb7f23ebf82392cb404ed1e92664095bd152265e7",
-    },
     libvpx: ["--target=arm64-darwin22-gcc"],
     ffmpeg: [
       "--arch=arm64",
@@ -49,10 +39,6 @@ const TARGETS = {
     cflags: `-mmacosx-version-min=${MACOS_MINIMUM}`,
   },
   "linux-x64": {
-    browser: {
-      url: browserUrl("linux64"),
-      sha256: "a471489f6d63a8bf235009d2a74f4465e9adff3c79eb8620602775a284b999af",
-    },
     // No assembler needed.
     libvpx: ["--target=generic-gnu"],
     ffmpeg: ["--disable-x86asm"],
@@ -152,8 +138,7 @@ function source(pin, work, name) {
   const folder = NodePath.join(work, name);
   NodeFS.mkdirSync(folder);
   const archive = download(pin);
-  if (archive.endsWith(".zip")) run("unzip", ["-q", archive, "-d", folder]);
-  else run("tar", ["-xf", archive, "-C", folder]);
+  run("tar", ["-xf", archive, "-C", folder]);
   const [root, ...others] = NodeFS.readdirSync(folder);
   if (root === undefined || others.length > 0) throw new Error(`Unexpected layout in ${archive}.`);
   return NodePath.join(folder, root);
@@ -165,10 +150,6 @@ function build(work) {
   NodeFS.mkdirSync(licenses, { recursive: true });
   const jobs = `-j${NodeOS.availableParallelism()}`;
   const env = { ...process.env, MACOSX_DEPLOYMENT_TARGET: MACOS_MINIMUM };
-
-  const browser = source(target.browser, work, "browser");
-  // codesign takes a folder named after the program inside it for a bundle, and refuses to sign it.
-  NodeFS.cpSync(browser, NodePath.join(result, "render-browser"), { recursive: true });
 
   const vpx = source(LIBVPX, work, "libvpx");
   const prefix = NodePath.join(work, "prefix");
@@ -215,10 +196,8 @@ libvpx ${LIBVPX.version} (inside FFmpeg, decoders only), BSD: libvpx-LICENSE, li
   SHA-256: ${LIBVPX.sha256}
   Configured with: ${LIBVPX_FLAGS.join(" ")}
 
-chrome-headless-shell ${BROWSER_VERSION}, Google's build of Chromium:
-  ../render-browser/LICENSE.headless_shell and ../render-browser/ABOUT
-  ${target.browser.url}
-  SHA-256: ${target.browser.sha256}
+The app also uses chrome-headless-shell, made by Google. It is not in this package: the app
+downloads it from Google when the user allows it, under Google's own terms.
 `,
   );
   return result;
@@ -243,7 +222,7 @@ function check(folder) {
       if (!words.has(name)) throw new Error(`This ffmpeg has no ${name} (${kind}).`);
   }
   if (host !== "darwin-arm64") return;
-  for (const tool of ["ffmpeg", "ffprobe", "render-browser/chrome-headless-shell"]) {
+  for (const tool of ["ffmpeg", "ffprobe"]) {
     const libraries = read("otool", ["-L", NodePath.join(folder, tool)])
       .split("\n")
       .slice(1)

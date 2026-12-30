@@ -106,5 +106,7 @@ export const videoHandlers = Effect.gen(function* () {
       at(directory, (folder) => editor.startRender(folder, request)),
     "video.cancelRender": ({ directory, jobId }) =>
       at(directory, (folder) => editor.cancelRender(folder, jobId)),
+    "video.installRenderer": () => editor.installRenderer,
+    "video.cancelRendererInstall": () => editor.cancelRendererInstall,
   } satisfies RpcGroup.HandlersFrom<VideoRpc>;
 });

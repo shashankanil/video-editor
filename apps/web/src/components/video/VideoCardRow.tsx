@@ -27,6 +27,7 @@ import { videoEnvironment } from "~/state/video";
 import { Button } from "../ui/button";
 import { FilmStrip } from "./FilmStrip";
 import { Frame } from "./Frame";
+import { megabytes, ProgressBar } from "./RendererDialog";
 import { WatchFileButton } from "./WatchFile";
 import { seek } from "./videoSession";
 import { openVideoPanel, useVideoActions, useVideoThread, type VideoThread } from "./videoThread";
@@ -413,8 +414,6 @@ function startOf(video: VideoThread, changes: ReadonlyArray<object>): number {
   return Math.max(0, (first?.start ?? 0) - 1);
 }
 
-const megabytes = (bytes: number) =>
-  `${(bytes / 1_000_000).toFixed(bytes < 10_000_000 ? 1 : 0)} MB`;
 const fileName = (path: string) => path.split(/[/\\]/).at(-1) ?? path;
 
 function RenderCard({ video, id }: { readonly video: VideoThread; readonly id: string }) {
@@ -426,6 +425,7 @@ function RenderCard({ video, id }: { readonly video: VideoThread; readonly id: s
   const name = video.project.cuts.find((cut) => cut.id === cutId)?.name ?? "";
   const running = job.status === "waiting" || job.status === "running";
   const percent = Math.floor(job.percent);
+  const needsDownload = job.status === "waiting" && video.project.renderer.status !== "ready";
   const title = {
     waiting: gt`Export of ${{ cut: name }} is waiting`,
     running: gt`Exporting ${{ cut: name }}`,
@@ -449,29 +449,29 @@ function RenderCard({ video, id }: { readonly video: VideoThread; readonly id: s
         </span>
       </div>
       {running ? (
-        <div
-          role="progressbar"
-          aria-label={gt`Export progress`}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={percent}
-          className="mb-2 h-1.5 overflow-hidden rounded-full bg-muted"
-        >
-          <span className="block h-full bg-info" style={{ width: `${percent}%` }} />
+        <div className="mb-2">
+          <ProgressBar label={gt`Export progress`} percent={percent} />
         </div>
       ) : null}
       <p className="text-muted-foreground text-xs tabular-nums" dir="auto">
-        {job.error ?? specOf(job)}
+        {needsDownload
+          ? gt`Exporting needs one download. The export starts by itself afterwards.`
+          : (job.error ?? specOf(job))}
       </p>
       {running ? (
-        <Button
-          size="compact"
-          variant="outline"
-          className="mt-2"
-          onClick={() => void actions.cancelRender(id)}
-        >
-          <T>Cancel export</T>
-        </Button>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {needsDownload && video.canOperate ? (
+            <Button
+              size="compact"
+              onClick={() => video.session.setState({ rendererHiddenFor: [] })}
+            >
+              <T>Show download</T>
+            </Button>
+          ) : null}
+          <Button size="compact" variant="outline" onClick={() => void actions.cancelRender(id)}>
+            <T>Cancel export</T>
+          </Button>
+        </div>
       ) : job.status === "done" && job.file !== undefined ? (
         <WatchFileButton
           folder={video}

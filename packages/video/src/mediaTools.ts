@@ -194,19 +194,13 @@ export const peaks = Effect.fn("VideoEditor.peaks")(function* (source: string) {
 });
 
 export const render = Effect.fn("VideoEditor.render")(function* (
-  request: Omit<RenderRequest, "browserPath" | "macEncoder">,
+  request: Omit<RenderRequest, "macEncoder">,
   onProgress: (progress: { readonly percent: number; readonly stage: string }) => void,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const path = yield* Path.Path;
   const env = yield* HostProcess.Environment;
   const tools = yield* toolPaths;
-  if (tools.browser === undefined)
-    return yield* new VideoEditorError({
-      code: "render_unavailable",
-      message:
-        "No render browser. Set HYPERFRAMES_BROWSER_PATH to a chrome-headless-shell; the app never uses an installed Chrome.",
-    });
   // A bundle holds this module in another file, with the worker built beside it.
   const worker = yield* path
     .fromFileUrl(
@@ -233,7 +227,6 @@ export const render = Effect.fn("VideoEditor.render")(function* (
             Stream.make(
               encodeRequest({
                 ...request,
-                browserPath: tools.browser,
                 macEncoder: tools.bundled,
               }),
             ),

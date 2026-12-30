@@ -63,19 +63,24 @@ and `media/`, `previews/`, `exports/`, `cache/`. Everything but `cache/` matters
 HyperFrames is pinned at 0.10.80 (Apache-2.0) and used as a library in a separate process. We do not
 use its command line tool, which reports usage. The app never uses an installed Chrome.
 
-The packaged Mac app carries its own ffmpeg, ffprobe and render browser, and uses only those
-(`packages/video/src/toolPaths.ts`). Running from source, it needs:
+Frames are drawn by Google's `chrome-headless-shell`. Its files say "Google Chrome, all rights
+reserved", so we do not hand it on: the app downloads the pinned version from Google the first time a
+render needs it (`apps/server/src/video/renderBrowser.ts`), after asking. Renders, an agent's too,
+wait for the answer. Only the screens can start the download; agents have no tool for it.
+
+The packaged Mac app carries its own ffmpeg and ffprobe, and uses only those and the browser it
+downloaded (`packages/video/src/toolPaths.ts`). Running from source, it reads:
 
 | Variable                                              | Needed                                        |
 | ----------------------------------------------------- | --------------------------------------------- |
-| `HYPERFRAMES_BROWSER_PATH`                            | Yes: a `chrome-headless-shell` binary         |
+| `HYPERFRAMES_BROWSER_PATH`                            | To use another copy than the downloaded one   |
 | `HYPERFRAMES_FFMPEG_PATH`, `HYPERFRAMES_FFPROBE_PATH` | When `ffmpeg` and `ffprobe` are not on `PATH` |
 
 The render tests skip themselves when these are not set.
 
 ### The Mac package
 
-`packages/video/scripts/build-media-tools.mjs` puts the tools in `Contents/Resources/media-tools`,
+`packages/video/scripts/build-media-tools.mjs` puts ffmpeg and ffprobe in `Contents/Resources/media-tools`,
 outside the asar archive because macOS cannot start or sign a program inside one. Addresses, versions
 and SHA-256 hashes are pinned at the top of that file. The licences and the way to get the same source
 are in `media-tools/licenses`.
@@ -90,11 +95,7 @@ are in `media-tools/licenses`.
 - HDR clips are converted to SDR by the render browser and come out darker than on Linux, because
   the `zscale` filter needs one more library. AV1 clips cannot be exported on Macs without an AV1
   decoder.
-- **chrome-headless-shell 158.0.8127.107** is Google's own build. Its files say "Google Chrome" and
-  point to Chrome's terms. Whether we may hand it on inside our app has to be settled before a wide
-  release; a Chromium build of our own is the alternative.
-
-macOS 13 is the oldest version that runs it.
+  macOS 13 is the oldest version that runs it.
 
 **Building it.** On an Apple Silicon Mac with Xcode 26 and Rust:
 
@@ -104,7 +105,8 @@ node scripts/smoke-video-app.ts --app "/Applications/Workprint.app"
 ```
 
 The second command checks every signature, then imports a clip, cuts a word and exports, and fails if
-the app touches an ffmpeg or a browser that is not its own. The workflow **Workprint for Mac**
+the app touches an ffmpeg or a browser that is not its own, or carries any file of Google Chrome. It
+downloads the render browser through the app's own question, so it needs the network. The workflow **Workprint for Mac**
 (`.github/workflows/video-editor-mac.yml`) does both on GitHub's machine when started by hand, and
 keeps the DMG and screenshots with the run.
 
@@ -115,7 +117,7 @@ missed makes macOS call a downloaded copy damaged, with no way to open it.
 To drop the warning testers see now, a paid Apple Developer account is needed. Then add a "Developer
 ID Application" certificate and an App Store Connect API key as repository secrets, pass them to the
 build with `--signed`, and turn on the hardened runtime with entitlements for JIT, unsigned executable
-memory, the camera, the microphone and Apple Events, for the app and for `chrome-headless-shell`.
+memory, the camera, the microphone and Apple Events.
 `--signed` currently also asks for T3 Code's passkey setup (`resolveMacPasskeySigningConfiguration`),
 which has to become optional.
 
