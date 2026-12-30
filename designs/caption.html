@@ -1,0 +1,8 @@
+<!--{"name":"Caption","description":"One line of what is being said or shown, low in the frame.","duration":2.5,"fields":[{"key":"text","label":"Text","kind":"text","default":"We build each one by hand."}]}-->
+<style>
+  .c { position: absolute; left: 8vw; right: 8vw; bottom: 9vh; text-align: center }
+  @media (max-aspect-ratio: 3/4) { .c { bottom: 21vh } }
+  span { background: rgb(12 12 14/.82); color: #fff; padding: .55em .8em; border-radius: .35em; font: 550 4.2vmin/1.6 -apple-system, sans-serif; box-decoration-break: clone; -webkit-box-decoration-break: clone; animation: in .18s both }
+  @keyframes in { from { opacity: 0 } }
+</style>
+<div class="c"><span>{{text}}</span></div>

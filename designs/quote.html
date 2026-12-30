@@ -1,0 +1,10 @@
+<!--{"name":"Quote","description":"Someone's words, given the whole frame.","duration":5,"fields":[{"key":"quote","label":"Quote","kind":"text","default":"You learn the river before you learn the boat."},{"key":"who","label":"Who said it","kind":"text","default":"Maya Ortiz"}]}-->
+<style>
+  .q { position: absolute; inset: 0; background: rgb(12 12 14/.74); color: #f3ead8; display: grid; align-content: center; gap: 4vmin; padding: 0 11vw; animation: in .5s both, out .4s ease-in calc(var(--duration) - .4s) forwards }
+  p { margin: 0; font: 400 8vmin/1.14 ui-serif, Georgia, serif; letter-spacing: -.015em; text-wrap: balance; animation: up .9s cubic-bezier(.16,1,.3,1) .2s both }
+  span { font: 500 3.5vmin/1 -apple-system, sans-serif; opacity: .8; animation: in .6s .6s both }
+  @keyframes up { from { opacity: 0; transform: translateY(3vmin) } }
+  @keyframes in { from { opacity: 0 } }
+  @keyframes out { to { opacity: 0 } }
+</style>
+<div class="q"><p>{{quote}}</p><span>{{who}}</span></div>

@@ -1,0 +1,9 @@
+<!--{"name":"End card","description":"Closes the film with one line and where to go next.","duration":4,"fields":[{"key":"line","label":"Line","kind":"text","default":"Come and see them on the water."},{"key":"where","label":"Where to go","kind":"text","default":"example.com"},{"key":"accent","label":"Background","kind":"color","default":"#f0442b"}]}-->
+<style>
+  .e { position: absolute; inset: 0; background: {{accent}}; color: #fff; display: flex; flex-direction: column; justify-content: space-between; padding: 9vmin; animation: open .6s cubic-bezier(.7,0,.2,1) both }
+  p { margin: 0; max-width: 10em; font: 700 11.5vmin/1 -apple-system, sans-serif; letter-spacing: -.04em; text-wrap: balance; animation: up .7s cubic-bezier(.16,1,.3,1) .3s both }
+  span { font: 600 4.6vmin/1 -apple-system, sans-serif; animation: up .7s cubic-bezier(.16,1,.3,1) .45s both }
+  @keyframes open { from { clip-path: circle(0 at 50% 50%) } to { clip-path: circle(75% at 50% 50%) } }
+  @keyframes up { from { opacity: 0; transform: translateY(4vmin) } }
+</style>
+<div class="e"><p>{{line}}</p><span>{{where}}</span></div>

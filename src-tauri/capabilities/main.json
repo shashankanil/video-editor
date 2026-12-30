@@ -1,0 +1,1 @@
+{ "identifier": "main", "windows": ["main"], "permissions": ["core:event:default", "core:window:allow-start-dragging", "core:window:allow-set-fullscreen", "core:window:allow-is-fullscreen", "dialog:allow-open"] }

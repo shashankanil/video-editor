@@ -1,0 +1,11 @@
+<!--{"name":"Name tag","description":"Who is speaking and what they do. Put it up as they start.","duration":4,"fields":[{"key":"name","label":"Name","kind":"text","default":"Maya Ortiz"},{"key":"role","label":"Role","kind":"text","default":"Boat builder"},{"key":"accent","label":"Accent","kind":"color","default":"#f0442b"}]}-->
+<style>
+  .n { position: absolute; left: 6vw; bottom: 11vh; color: #fff; padding-left: 2.4vmin; text-shadow: 0 .2vmin 1.6vmin rgb(0 0 0/.55); animation: out .35s ease-in calc(var(--duration) - .35s) forwards }
+  .n::before { content: ""; position: absolute; left: 0; top: .6vmin; bottom: .6vmin; width: .7vmin; background: {{accent}}; transform-origin: bottom; animation: grow .45s cubic-bezier(.2,.8,.2,1) both }
+  b { display: block; font: 650 5vmin/1.12 -apple-system, sans-serif; letter-spacing: -.02em; animation: in .5s cubic-bezier(.2,.8,.2,1) .15s both }
+  span { display: block; margin-top: .8vmin; font: 400 3.5vmin/1.2 -apple-system, sans-serif; animation: in .5s cubic-bezier(.2,.8,.2,1) .25s both }
+  @keyframes grow { from { transform: scaleY(0) } }
+  @keyframes in { from { opacity: 0; transform: translateX(-2.5vmin) } }
+  @keyframes out { to { opacity: 0 } }
+</style>
+<div class="n"><b>{{name}}</b><span>{{role}}</span></div>

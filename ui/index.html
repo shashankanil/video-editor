@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Workprint</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+<body data-page="watch">
+<header data-tauri-drag-region>
+  <button id="film-name" class="quiet" aria-haspopup="menu"></button>
+  <nav aria-label="Pages">
+    <button data-go="watch">Watch</button>
+    <button data-go="assets">Assets</button>
+    <button data-go="designs">Designs</button>
+    <button data-go="agents">Agents<i id="agent-dot" hidden></i></button>
+  </nav>
+  <div class="right">
+    <button id="undo" class="icon" title="Undo (⌘Z)" aria-label="Undo"></button>
+    <button id="redo" class="icon" title="Redo (⇧⌘Z)" aria-label="Redo"></button>
+    <button id="export" class="main">Export</button>
+  </div>
+</header>
+
+<main id="watch">
+  <section id="stage" aria-label="Player">
+    <div id="screen"><video playsinline></video><video playsinline></video><div id="over"></div></div>
+    <div id="nothing"></div>
+  </section>
+  <section id="controls">
+    <div class="side">
+      <button id="back" class="quiet" hidden>Back to film</button>
+      <span id="clock"></span>
+    </div>
+    <div class="middle">
+      <button id="to-prev" class="icon" title="Previous cut (↑)" aria-label="Previous cut"></button>
+      <button id="play" title="Play (Space)" aria-label="Play"></button>
+      <button id="to-next" class="icon" title="Next cut (↓)" aria-label="Next cut"></button>
+    </div>
+    <div class="side end">
+      <span id="film-tools">
+        <button id="split" class="icon" title="Split here (S)" aria-label="Split here"></button>
+        <button id="delete" class="icon" title="Remove selected (Delete)" aria-label="Remove selected"></button>
+        <button id="shape" class="quiet" title="Film shape" aria-haspopup="menu"></button>
+      </span>
+      <button id="add" class="main" hidden>Add to film</button>
+      <button id="mute" class="icon" title="Mute (M)" aria-label="Mute"></button>
+      <button id="full" class="icon" title="Full screen (F)" aria-label="Full screen"></button>
+    </div>
+  </section>
+  <section id="strip" aria-label="Timeline"><div id="track"><div id="lane"></div><div id="clips"></div><div id="head"></div></div></section>
+  <aside id="inspector" hidden></aside>
+</main>
+
+<main id="assets">
+  <div class="bar">
+    <input id="find" type="search" placeholder="Search names, notes and tags" aria-label="Search assets">
+    <div id="kinds" class="chips"></div>
+    <button id="import">Add files</button>
+  </div>
+  <div id="asset-grid" class="grid"></div>
+</main>
+
+<main id="designs"><div id="design-grid" class="grid"></div><div id="design-detail" hidden></div></main>
+
+<main id="agents"></main>
+
+<div id="toast" role="status" hidden></div>
+<div id="menu" role="menu" hidden></div>
+</body>
+</html>

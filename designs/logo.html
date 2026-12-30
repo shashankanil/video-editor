@@ -1,0 +1,7 @@
+<!--{"name":"Logo","description":"A logo from the library, small in the top right corner.","duration":6,"fields":[{"key":"logo","label":"Image","kind":"image","default":""}]}-->
+<style>
+  img { position: absolute; right: 4.5vmin; top: 4.5vmin; max-width: 18vmin; max-height: 12vmin; animation: in .4s both, out .4s calc(var(--duration) - .4s) forwards }
+  @keyframes in { from { opacity: 0 } }
+  @keyframes out { to { opacity: 0 } }
+</style>
+<img src="{{logo}}" alt="">

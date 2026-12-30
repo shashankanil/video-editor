@@ -1,0 +1,130 @@
+:root {
+  color-scheme: dark;
+  --bg: #0c0c0e; --raised: #17171a; --hover: #212125; --line: #2a2a2f;
+  --ink: #f3efe6; --soft: #a9a59c; --faint: #8b8880;
+  --pencil: #f0442b; --paper: #f3ead8;
+  font: 13px/1.45 -apple-system, system-ui, sans-serif;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+html, body { margin: 0; height: 100% }
+body { background: var(--bg); color: var(--ink); display: flex; flex-direction: column; overflow: hidden; user-select: none; -webkit-user-select: none; cursor: default }
+button, input, textarea, select { font: inherit; color: inherit }
+button { border: 0; border-radius: 8px; background: var(--raised); padding: 7px 12px; white-space: nowrap }
+button:hover { background: var(--hover) }
+button:disabled { opacity: .35; pointer-events: none }
+button.quiet { background: none; color: var(--soft) }
+button.quiet:hover { background: var(--raised); color: var(--ink) }
+button.main { background: var(--paper); color: #17181c; font-weight: 600 }
+button.main:hover { background: #fff }
+button.icon { background: none; padding: 0; width: 32px; height: 32px; display: inline-grid; place-items: center; color: var(--soft) }
+button.icon:hover { background: var(--raised); color: var(--ink) }
+:focus-visible { outline: 2px solid var(--paper); outline-offset: 2px }
+input, textarea { background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; width: 100%; user-select: text; -webkit-user-select: text }
+textarea { resize: vertical; min-height: 60px }
+svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; display: block }
+svg .solid { fill: currentColor; stroke: none }
+h2 { font-size: 20px; font-weight: 650; letter-spacing: -.02em; margin: 0 }
+p { margin: 0 }
+
+header { height: 52px; flex: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 14px 0 88px; gap: 12px }
+#film-name { justify-self: start; color: var(--ink); font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis }
+header .right { justify-self: end; display: flex; align-items: center; gap: 4px }
+header .right .main { margin-left: 6px }
+#export { position: relative; overflow: hidden; min-width: 74px }
+#export::before { content: ""; position: absolute; inset: 0; background: var(--pencil); opacity: .35; transform-origin: left; transform: scaleX(var(--done, 0)) }
+nav { display: flex; gap: 2px }
+nav button { background: none; color: var(--soft); position: relative }
+nav button:hover { background: none; color: var(--ink) }
+nav [aria-current] { color: var(--ink); font-weight: 600 }
+nav [aria-current]::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: 0; height: 2px; border-radius: 1px; background: var(--pencil) }
+#agent-dot { position: absolute; top: 7px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: #4fbf7c }
+
+main { flex: 1; min-height: 0; display: none }
+body[data-page=watch] #watch, body[data-page=agents] #agents { display: flex }
+body[data-page=assets] #assets, body[data-page=designs] #designs { display: block; overflow-y: auto; padding: 14px 28px 40px }
+
+#watch { flex-direction: column; position: relative }
+#stage { flex: 1; min-height: 0; position: relative; margin: 0 14px; border-radius: 10px; background: #000; overflow: hidden }
+#screen { position: absolute; left: 50%; top: 50%; translate: -50% -50%; overflow: hidden; background: #000 }
+#screen video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; visibility: hidden }
+#screen video.on { visibility: visible }
+#over { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none }
+#over iframe { position: absolute; border: 0; color-scheme: normal; background: transparent }
+#nothing { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; background: var(--bg); border: 1.5px dashed var(--line); border-radius: 10px }
+#nothing p { color: var(--soft); max-width: 42ch }
+#nothing .do { display: flex; gap: 8px; margin-top: 6px }
+.dropping #stage { box-shadow: inset 0 0 0 2px var(--pencil) } .dropping #nothing { border-color: var(--pencil) }
+
+#controls { flex: none; height: 60px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 16px }
+#controls .side { display: flex; align-items: center; gap: 6px; min-width: 0 } #controls .end { justify-content: flex-end }
+#film-tools { display: flex; align-items: center; gap: 2px }
+#controls .middle { display: flex; align-items: center; gap: 8px }
+#play { width: 40px; height: 40px; padding: 0; border-radius: 50%; background: var(--paper); color: #17181c; display: grid; place-items: center }
+#play:hover { background: #fff }
+#clock { font-variant-numeric: tabular-nums; color: var(--soft); white-space: nowrap } #clock b { color: var(--ink); font-weight: 600 }
+
+#strip { flex: none; padding: 0 16px 16px }
+#track { position: relative; touch-action: none }
+#lane { position: relative; height: 26px }
+#lane:empty { height: 6px }
+.placed { position: absolute; top: 0; height: 22px; border-radius: 5px; background: #2b2723; color: var(--paper); font-size: 11px; line-height: 22px; padding: 0 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 6px }
+.placed.on { background: var(--paper); color: #17181c }
+#clips { position: relative; height: 58px }
+.clip { position: absolute; top: 0; bottom: 0; border-radius: 6px; overflow: hidden; background: var(--raised); display: flex; border-right: 1px solid var(--bg) }
+.clip img { height: 100%; flex: none; object-fit: cover; pointer-events: none }
+.clip.on { box-shadow: 0 0 0 2px var(--paper); z-index: 1; border-color: transparent }
+.clip.moving { opacity: .85; z-index: 3 }
+.clip .edge { position: absolute; top: 0; bottom: 0; width: 9px; cursor: ew-resize; display: none; background: var(--paper) }
+.clip .edge::after { content: ""; position: absolute; left: 4px; top: 38%; bottom: 38%; width: 1.5px; background: #17181c }
+.clip.on .edge { display: block } .edge.l { left: 0 } .edge.r { right: 0 }
+.outside { position: absolute; top: 0; bottom: 0; background: rgb(12 12 14/.72); z-index: 1; pointer-events: none }
+.mark { position: absolute; top: 0; bottom: 0; width: 9px; margin-left: -4px; background: var(--paper); border-radius: 3px; cursor: ew-resize; z-index: 2 }
+#head { position: absolute; top: 0; bottom: -4px; width: 2px; margin-left: -1px; background: var(--pencil); z-index: 4; pointer-events: none }
+#head::before { content: ""; position: absolute; top: -3px; left: -4px; width: 10px; height: 10px; border-radius: 50% 50% 50% 0; rotate: -45deg; background: var(--pencil) }
+
+#inspector { position: absolute; right: 26px; top: 12px; width: 264px; max-height: calc(100% - 180px); overflow-y: auto; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: grid; gap: 12px; box-shadow: 0 16px 40px rgb(0 0 0/.5) }
+#inspector header, .form header { all: unset; display: flex; justify-content: space-between; align-items: center; font-weight: 600 }
+label { display: grid; gap: 5px; color: var(--soft); font-size: 12px } label input, label select { color: var(--ink); font-size: 13px }
+#inspector input { background: var(--bg) }
+input[type=color] { height: 34px; padding: 3px }
+select { background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px }
+.row { display: flex; gap: 8px } .row > * { flex: 1 }
+
+.bar { display: flex; align-items: center; gap: 12px; margin-bottom: 18px } .bar input { max-width: 300px }
+.chips { display: flex; gap: 2px; flex: 1 } .chips button { background: none; color: var(--soft) } .chips [aria-pressed=true] { background: var(--raised); color: var(--ink) }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 22px 16px }
+.card { position: relative; min-width: 0 }
+.card .open { display: block; width: 100%; padding: 0; background: none; text-align: left; white-space: normal }
+.thumb { position: relative; aspect-ratio: 16/9; border-radius: 9px; overflow: hidden; background: var(--raised); display: grid; place-items: center; color: var(--faint); margin-bottom: 8px }
+.thumb img { width: 100%; height: 100%; object-fit: cover } .thumb img.whole { object-fit: contain; padding: 12px }
+.thumb iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; pointer-events: none; color-scheme: normal }
+.thumb.film { background: linear-gradient(150deg, #56646b, #2e3a3f 55%, #1e2527) }
+.thumb svg { width: 28px; height: 28px }
+.open:hover .thumb { box-shadow: 0 0 0 2px var(--line) }
+.length { position: absolute; right: 7px; bottom: 7px; background: rgb(12 12 14/.78); border-radius: 5px; padding: 1px 6px; font-size: 11px; font-variant-numeric: tabular-nums }
+.card b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.card small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--soft); font-size: 12px }
+.card .more { position: absolute; right: 6px; top: 6px; background: rgb(12 12 14/.78); opacity: 0 } .card:hover .more, .more:focus-visible { opacity: 1 }
+.gone .thumb { opacity: .4 }
+.empty { grid-column: 1/-1; color: var(--soft); padding: 12vh 0; text-align: center; display: grid; justify-items: center; gap: 12px }
+
+#design-detail { display: grid; grid-template-columns: 1fr 280px; gap: 26px; align-items: start }
+#design-detail .thumb { margin: 0 } .form { display: grid; gap: 14px } .form p { color: var(--soft) }
+
+#agents { gap: 0; min-height: 0 }
+#agents > div { flex: 1; min-width: 0; overflow-y: auto; padding: 14px 28px 40px } #agents > div + div { border-left: 1px solid var(--line) }
+#agents section { display: grid; gap: 12px; margin-bottom: 30px } #agents p { color: var(--soft); max-width: 60ch }
+pre { margin: 0; user-select: text; -webkit-user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 ui-monospace, monospace; background: var(--raised); border-radius: 10px; padding: 14px; cursor: text }
+.skill { display: block; width: 100%; text-align: left; white-space: normal; background: none; padding: 11px 12px; margin: 0 -12px; border-radius: 9px } .skill:hover { background: var(--raised) }
+.skill b { display: block; font-weight: 600 } .skill span { color: var(--soft) }
+.agent { display: flex; align-items: center; gap: 9px } .agent::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #4fbf7c }
+
+#toast { position: fixed; left: 50%; translate: -50% 0; top: 60px; max-width: 80vw; background: var(--paper); color: #17181c; border-radius: 10px; padding: 9px 14px; display: flex; gap: 14px; align-items: center; z-index: 20; box-shadow: 0 10px 30px rgb(0 0 0/.45) }
+#toast.bad { background: #ffd9d2 } #toast button { background: none; padding: 2px 0; font-weight: 600; text-decoration: underline; text-underline-offset: 3px }
+#menu { position: fixed; z-index: 30; background: #1e1e22; border: 1px solid var(--line); border-radius: 10px; padding: 5px; min-width: 190px; max-height: 60vh; overflow-y: auto; box-shadow: 0 16px 40px rgb(0 0 0/.55) }
+#menu button { display: flex; justify-content: space-between; gap: 18px; width: 100%; background: none; border-radius: 6px; text-align: left } #menu button:hover, #menu button:focus-visible { background: #2e2e34; outline: 0 }
+#menu hr { border: 0; border-top: 1px solid var(--line); margin: 5px 0 } #menu input { margin: 2px 0 4px }
+
+body.full header, body.full #strip, body.full #controls, body.full #inspector { display: none } body.full #stage { margin: 0; border-radius: 0 }
+@media (prefers-reduced-motion: no-preference) { #toast { animation: drop .25s cubic-bezier(.2,.8,.2,1) } @keyframes drop { from { opacity: 0; transform: translateY(-8px) } } }
