@@ -10,6 +10,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type { RenderRequest } from "./renderWorker.ts";
+import { toolPaths } from "./toolPaths.ts";
 
 const Probe = Schema.fromJsonString(
   Schema.Struct({
@@ -67,7 +68,7 @@ export const probe = Effect.fn("VideoEditor.probe")(function* (file: string) {
   const output = yield* spawner
     .string(
       ChildProcess.make(
-        env.HYPERFRAMES_FFPROBE_PATH || "ffprobe",
+        (yield* toolPaths).ffprobe,
         // `file:` keeps a name such as `concat:x` from selecting another ffmpeg protocol.
         ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", `file:${file}`],
         { env, stdin: "ignore" },
@@ -117,11 +118,11 @@ const ffmpeg = Effect.fnUntraced(function* (
   const missing = missingTool("ffmpeg", "HYPERFRAMES_FFMPEG_PATH");
   const child = yield* spawner
     .spawn(
-      ChildProcess.make(
-        env.HYPERFRAMES_FFMPEG_PATH || "ffmpeg",
-        ["-v", "error", "-nostdin", "-y", ...args],
-        { env, stdin: "ignore", stderr: "ignore" },
-      ),
+      ChildProcess.make((yield* toolPaths).ffmpeg, ["-v", "error", "-nostdin", "-y", ...args], {
+        env,
+        stdin: "ignore",
+        stderr: "ignore",
+      }),
     )
     .pipe(Effect.mapError(() => missing));
   const [, code] = yield* Effect.all(
@@ -193,14 +194,14 @@ export const peaks = Effect.fn("VideoEditor.peaks")(function* (source: string) {
 });
 
 export const render = Effect.fn("VideoEditor.render")(function* (
-  request: Omit<RenderRequest, "browserPath">,
+  request: Omit<RenderRequest, "browserPath" | "macEncoder">,
   onProgress: (progress: { readonly percent: number; readonly stage: string }) => void,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const path = yield* Path.Path;
   const env = yield* HostProcess.Environment;
-  const browserPath = env.HYPERFRAMES_BROWSER_PATH;
-  if (!browserPath)
+  const tools = yield* toolPaths;
+  if (tools.browser === undefined)
     return yield* new VideoEditorError({
       code: "render_unavailable",
       message:
@@ -220,9 +221,23 @@ export const render = Effect.fn("VideoEditor.render")(function* (
   const child = yield* spawner
     .spawn(
       ChildProcess.make(yield* HostProcess.ExecutablePath, [worker], {
-        env: { ...env, ELECTRON_RUN_AS_NODE: "1" },
+        env: {
+          ...env,
+          ELECTRON_RUN_AS_NODE: "1",
+          ...(tools.bundled
+            ? { HYPERFRAMES_FFMPEG_PATH: tools.ffmpeg, HYPERFRAMES_FFPROBE_PATH: tools.ffprobe }
+            : {}),
+        },
         stdin: {
-          stream: Stream.encodeText(Stream.make(encodeRequest({ ...request, browserPath }))),
+          stream: Stream.encodeText(
+            Stream.make(
+              encodeRequest({
+                ...request,
+                browserPath: tools.browser,
+                macEncoder: tools.bundled,
+              }),
+            ),
+          ),
           endOnDone: true,
         },
         // Time for the worker to close its browser.

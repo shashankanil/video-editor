@@ -1006,7 +1006,6 @@ interface StagePackageJson {
   readonly packageManager: string;
   readonly description: string;
   readonly license: string;
-  readonly homepage: string;
   readonly author: string;
   readonly main: string;
   readonly build: Record<string, unknown>;
@@ -1169,6 +1168,10 @@ export const LINUX_REQUIRED_RESOURCE_EXECUTABLES = [
 ] as const;
 export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
+] as const;
+// ffmpeg, ffprobe and the render browser of the video editor.
+const MAC_MEDIA_TOOLS_EXTRA_RESOURCES = [
+  { from: "apps/desktop/prod-resources/media-tools", to: "media-tools" },
 ] as const;
 
 export interface MacPasskeySigningConfiguration {
@@ -2684,6 +2687,26 @@ export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: 
   );
 });
 
+const stageMediaTools = Effect.fn("stageMediaTools")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly verbose: boolean;
+}) {
+  const path = yield* Path.Path;
+  yield* runCommand(
+    ChildProcess.make(
+      "node",
+      [
+        path.join(input.repoRoot, "packages/video/scripts/build-media-tools.mjs"),
+        "--output",
+        path.join(input.stageResourcesDir, "media-tools"),
+      ],
+      { cwd: input.repoRoot },
+    ),
+    { label: "build ffmpeg and fetch the render browser", verbose: input.verbose },
+  );
+});
+
 const generateMacIconSet = Effect.fn("build-desktop-artifact.generateMacIconSet")(function* (
   sourcePng: string,
   targetIcns: string,
@@ -2695,12 +2718,17 @@ const generateMacIconSet = Effect.fn("build-desktop-artifact.generateMacIconSet"
   const iconsetDir = path.join(tmpRoot, "icon.iconset");
   yield* fs.makeDirectory(iconsetDir, { recursive: true });
 
+  // The full drawing is unreadable at these sizes.
+  const repoRoot = yield* RepoRoot;
+  const pictureFor = (size: number) =>
+    size <= 32 ? path.join(repoRoot, `packages/product/mac-icon-${size}.png`) : sourcePng;
+
   const iconSizes = [16, 32, 128, 256, 512] as const;
   for (const size of iconSizes) {
     yield* runCommand(
       ChildProcess.make(
         {},
-      )`sips -z ${size} ${size} ${sourcePng} --out ${path.join(iconsetDir, `icon_${size}x${size}.png`)}`,
+      )`sips -z ${size} ${size} ${pictureFor(size)} --out ${path.join(iconsetDir, `icon_${size}x${size}.png`)}`,
       { label: `sips icon ${size}x${size}`, verbose },
     );
 
@@ -2708,7 +2736,7 @@ const generateMacIconSet = Effect.fn("build-desktop-artifact.generateMacIconSet"
     yield* runCommand(
       ChildProcess.make(
         {},
-      )`sips -z ${retinaSize} ${retinaSize} ${sourcePng} --out ${path.join(iconsetDir, `icon_${size}x${size}@2x.png`)}`,
+      )`sips -z ${retinaSize} ${retinaSize} ${pictureFor(retinaSize)} --out ${path.join(iconsetDir, `icon_${size}x${size}@2x.png`)}`,
       { label: `sips icon ${size}x${size}@2x`, verbose },
     );
   }
@@ -3034,6 +3062,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       : {
           asarUnpack: [
             "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
+            // HyperFrames' native parts. Its JavaScript renders from inside the archive.
+            "**/node_modules/{@img,@esbuild}/**",
             // Independent ZIP entries let the Mac updater reuse these assets across ASAR changes.
             ...(platform === "mac"
               ? ["apps/server/dist/client/assets/*.{otf,ttf,woff,woff2,glb}", ...officeUnpack]
@@ -3045,6 +3075,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
+      ...(platform === "mac" && arch === "arm64" ? MAC_MEDIA_TOOLS_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
@@ -3071,9 +3102,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     const repoRoot = yield* RepoRoot;
     buildConfig.afterPack = path.join(repoRoot, "scripts/macos-after-pack.ts");
     buildConfig.mac = {
-      target: target === "dmg" ? [target, "zip"] : [target],
+      // The zip is only for the updater.
+      target: target === "dmg" && product.updateRepository !== null ? [target, "zip"] : [target],
       icon: "icon.icns",
-      category: "public.app-category.developer-tools",
+      category: "public.app-category.video",
       extendInfo: {
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
@@ -3108,7 +3140,16 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           role: "Viewer",
         },
       ],
-      ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : {}),
+      // Chrome's and our own minimum.
+      minimumSystemVersion: "13.0",
+      ...(signed
+        ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") }
+        : {
+            identity: "-",
+            hardenedRuntime: false,
+            notarize: false,
+            sign: path.join(repoRoot, "scripts/sign-macos-ad-hoc.ts"),
+          }),
       ...(macPasskeySigning
         ? {
             entitlements: macPasskeySigning.entitlementsPath,
@@ -3150,7 +3191,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       icon: "icons",
       category: "Development",
       synopsis: "Desktop GUI for coding agents",
-      maintainer: "T3 Tools <hello@t3.codes>",
+      maintainer: product.name,
       protocols: [
         {
           name: product.name,
@@ -4334,6 +4375,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     verbose: options.verbose,
   });
 
+  if (options.platform === "mac" && options.arch === "arm64") {
+    yield* stageMediaTools({ repoRoot, stageResourcesDir, verbose: options.verbose });
+  }
+
   yield* assertPlatformBuildResources(
     options.platform,
     stageResourcesDir,
@@ -4417,8 +4462,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     packageManager: rootPackageJson.packageManager,
     description: `${product.name}: edit video with AI agents. An unofficial project built on T3 Code.`,
     license: "MIT",
-    homepage: "https://t3.codes",
-    author: "T3 Tools",
+    author: product.name,
     main: "apps/desktop/dist-electron/boot.cjs",
     build: yield* createBuildConfig(
       options.platform,

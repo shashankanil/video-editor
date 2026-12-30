@@ -49,6 +49,8 @@
         "setup-worktree.ts",
         "write-product-icons.ts",
         "sign-macos.ts",
+        "sign-macos-ad-hoc.ts",
+        "check-agent-code.mjs",
         "prepare-server-compile-cache.cjs",
         "smoke-desktop-app.ts",
         "verify-windows-desktop-artifact.ts",

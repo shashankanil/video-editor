@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Video Editor",
-  "short_name": "Video Editor",
+  "name": "Workprint",
+  "short_name": "Workprint",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

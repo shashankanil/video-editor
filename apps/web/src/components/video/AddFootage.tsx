@@ -124,7 +124,9 @@ export function AddFootageButton(props: {
             void add(
               files.flatMap((file) => {
                 const local = resolveLocalFilePath(file, window.desktopBridge?.getPathForFile);
-                return local === null ? [] : [local];
+                if (local !== null) return [local];
+                fail(gt`${{ file: file.name }} was not added`);
+                return [];
               }),
             );
           }}

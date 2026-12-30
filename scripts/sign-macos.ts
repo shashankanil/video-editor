@@ -5,6 +5,7 @@ import { sign as signApplication, type SignOptions } from "@electron/osx-sign";
 
 const DATA_DIRECTORIES = [
   "/Contents/Resources/server-compile-cache/",
+  "/Contents/Resources/media-tools/",
   "/Contents/Resources/app.asar.unpacked/apps/server/dist/client/assets/",
 ];
 

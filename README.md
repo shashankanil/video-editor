@@ -1,12 +1,10 @@
-# Video Editor
+# Workprint
 
 A desktop workspace where AI agents edit video with you.
 
 > **Unofficial fork.** This project is based on the [T3 Code](https://github.com/pingdotgg/t3code)
 > source code. It is not made by, affiliated with, or endorsed by T3 Tools, Inc. Please don't send
 > T3 Tools questions or bug reports about it.
-
-"Video Editor" is a working name.
 
 ## How it works
 
@@ -22,7 +20,7 @@ Video rendering uses [HyperFrames](https://www.npmjs.com/package/hyperframes).
 
 ## Status
 
-Early and under development. There is no download yet, and it has not been tested on macOS. Parts of
+Early and under development. There is no download yet: the Mac package has not been tried on a Mac. Parts of
 the app and the documentation still mention T3 Code; that text is being replaced.
 
 ## Documentation

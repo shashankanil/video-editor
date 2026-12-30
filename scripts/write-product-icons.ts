@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- A one-off asset generator with no Effect runtime.
-/** Redraws every app icon from packages/product/icon.svg: `node scripts/write-product-icons.ts`. */
+/** Redraws every app icon from the drawings in packages/product: `node scripts/write-product-icons.ts`. */
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -9,8 +9,14 @@ import sharp from "sharp";
 import { BRAND_ASSET_PATHS } from "./lib/brand-assets.ts";
 
 const root = NodeURL.fileURLToPath(new URL("..", import.meta.url));
-const source = NodePath.join(root, "packages/product/icon.svg");
-const square = (size: number) => sharp(source, { density: 288 }).resize(size, size);
+const product = NodePath.join(root, "packages/product");
+/** The sprocket holes turn to noise when small, so 32 pixels has fewer and 16 has none. */
+const drawing = (size: number) =>
+  NodePath.join(product, size < 24 ? "icon-16.svg" : size <= 32 ? "icon-32.svg" : "icon.svg");
+const square = (size: number) => {
+  const file = drawing(size);
+  return sharp(file, { density: file.endsWith("icon.svg") ? 288 : 2304 }).resize(size, size);
+};
 
 /** macOS and the web show the picture as is, so it carries its own margin and rounded corners. */
 const tile = async (size: number, margin: number) => {
@@ -58,6 +64,10 @@ const webIcons = [
   "icon-192x192.png",
   "icon-512x512.png",
 ].map((name) => `apps/web/public/${name}`);
+
+// The Mac build scales its other sizes down from the large picture.
+for (const size of [16, 32])
+  NodeFS.writeFileSync(NodePath.join(product, `mac-icon-${size}.png`), await tile(size, 0));
 
 for (const file of [...Object.values(BRAND_ASSET_PATHS), ...webIcons]) {
   // The phone apps' Icon Composer projects are not part of this product.

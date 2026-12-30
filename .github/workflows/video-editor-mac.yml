@@ -1,0 +1,106 @@
+name: Workprint for Mac
+
+# Builds the installer for Apple Silicon, uses it the way a tester would, and keeps it as an
+# artifact of the run. Started by hand only. It needs no secrets and publishes nothing.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workprint-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: Build and try the DMG
+    # The Apple Speech helper needs Xcode 26.
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      # .repos holds large read-only references and submodule links that actions/checkout cannot follow.
+      - name: Checkout
+        env:
+          CHECKOUT_REF: ${{ github.sha }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init --quiet .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --quiet --no-tags --depth=1 origin "$CHECKOUT_REF"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git checkout --quiet --detach FETCH_HEAD
+
+      - name: Install dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+
+      - name: Restore ffmpeg and the render browser
+        id: media_tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/video/node_modules/.cache/media-tools
+          key: media-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/video/scripts/build-media-tools.mjs') }}
+
+      - name: Build ffmpeg and fetch the render browser
+        if: steps.media_tools.outputs.cache-hit != 'true'
+        run: node packages/video/scripts/build-media-tools.mjs --output "$RUNNER_TEMP/media-tools"
+
+      # Saved here, so a failure further down does not cost another build.
+      - name: Save ffmpeg and the render browser
+        if: steps.media_tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/video/node_modules/.cache/media-tools
+          key: ${{ steps.media_tools.outputs.cache-primary-key }}
+
+      - name: Build the DMG
+        # Without the repository name no update feed is written: this app does not update itself.
+        run: env -u GITHUB_REPOSITORY node scripts/build-desktop-artifact.ts --platform mac --target dmg --arch arm64 --output-dir "$RUNNER_TEMP/release" --verbose
+
+      - name: Install from the DMG
+        run: |
+          set -euo pipefail
+          dmg="$(ls "$RUNNER_TEMP"/release/*.dmg)"
+          (cd "$RUNNER_TEMP/release" && shasum -a 256 ./*.dmg | tee SHA256SUMS.txt)
+          hdiutil verify "$dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/volume" "$dmg"
+          mkdir "$RUNNER_TEMP/Applications"
+          ditto "$RUNNER_TEMP"/volume/*.app "$RUNNER_TEMP/Applications/$(basename "$RUNNER_TEMP"/volume/*.app)"
+          hdiutil detach "$RUNNER_TEMP/volume"
+
+      - name: Check signatures, then import, cut and export with the installed app
+        run: |
+          set -euo pipefail
+          node scripts/smoke-video-app.ts --app "$(ls -d "$RUNNER_TEMP"/Applications/*.app)" --artifacts-dir "$RUNNER_TEMP/check"
+
+      # Also after a failed check, to see what is wrong with it.
+      - name: Keep the DMG
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workprint-mac-arm64${{ job.status != 'success' && '-unchecked' || '' }}
+          path: |
+            ${{ runner.temp }}/release/*.dmg
+            ${{ runner.temp }}/release/SHA256SUMS.txt
+          compression-level: 0
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Keep the screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workprint-mac-check
+          path: ${{ runner.temp }}/check
+          if-no-files-found: warn
+          retention-days: 14

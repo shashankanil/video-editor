@@ -1,10 +1,8 @@
-# The video editor fork
+# Workprint, the video editor fork
 
-This is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code). It is not made or
+Workprint is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code). It is not made or
 endorsed by the T3 Code authors. Their licence and copyright notices stay in place (`LICENSE`), and
 `TRADEMARK.md` asks forks to use their own name and logo before anything is given to other people.
-
-"Video Editor" is a placeholder name.
 
 ## What we added
 
@@ -17,11 +15,12 @@ endorsed by the T3 Code authors. Their licence and copyright notices stay in pla
 | `apps/server/src/video`                | The calls the screens make                                                           |
 | `apps/web/src/components/video`        | The screens: new thread, the video panel, cards, question, header and sidebar pieces |
 | `packages/client-runtime/src/video.ts` | Rules the screens share: lengths, words, mentions, card placement, status            |
-| `scripts/write-product-icons.ts`       | Draws every icon size from `packages/product/icon.svg`                               |
+| `scripts/write-product-icons.ts`       | Draws every icon size from the drawings in `packages/product`                        |
 
 ### Renaming the app
 
-1. Edit `packages/product/src/product.ts` and replace `packages/product/icon.svg`.
+1. Edit `packages/product/src/product.ts` and replace `icon.svg`, `icon-32.svg` and
+   `icon-16.svg` beside it.
 2. Set the same name as `productName` in `apps/desktop/package.json`; Electron reads it from there.
    A test fails if the two differ.
 3. Run `node scripts/write-product-icons.ts`.
@@ -49,7 +48,10 @@ and `media/`, `previews/`, `exports/`, `cache/`. Everything but `cache/` matters
 ### Rendering
 
 HyperFrames is pinned at 0.10.80 (Apache-2.0) and used as a library in a separate process. We do not
-use its command line tool, which reports usage. The app never uses an installed Chrome:
+use its command line tool, which reports usage. The app never uses an installed Chrome.
+
+The packaged Mac app carries its own ffmpeg, ffprobe and render browser, and uses only those
+(`packages/video/src/toolPaths.ts`). Running from source, it needs:
 
 | Variable                                              | Needed                                        |
 | ----------------------------------------------------- | --------------------------------------------- |
@@ -57,6 +59,67 @@ use its command line tool, which reports usage. The app never uses an installed 
 | `HYPERFRAMES_FFMPEG_PATH`, `HYPERFRAMES_FFPROBE_PATH` | When `ffmpeg` and `ffprobe` are not on `PATH` |
 
 The render tests skip themselves when these are not set.
+
+### The Mac package
+
+`packages/video/scripts/build-media-tools.mjs` puts the tools in `Contents/Resources/media-tools`,
+outside the asar archive because macOS cannot start or sign a program inside one. Addresses, versions
+and SHA-256 hashes are pinned at the top of that file. The licences and the way to get the same source
+are in `media-tools/licenses`.
+
+- **ffmpeg 8.1.4 and ffprobe** are built from ffmpeg.org's source, whose signature we checked. The Mac
+  builds people usually download (Homebrew, evermeet, osxexperts, martin-riedl, `ffmpeg-static`)
+  include x264 and are GPL. We found no LGPL build from a source we would trust, so ours has no
+  `--enable-gpl` or `--enable-nonfree`. It uses only libraries that come with macOS, plus libvpx's
+  decoders, which HyperFrames asks for by name when it reads VP8 and VP9.
+- It has no libx264, so exports use Apple's VideoToolbox. Exports made from source with another
+  ffmpeg use libx264 and differ slightly in size and look.
+- HDR clips are converted to SDR by the render browser and come out darker than on Linux, because
+  the `zscale` filter needs one more library. AV1 clips cannot be exported on Macs without an AV1
+  decoder.
+- **chrome-headless-shell 158.0.8127.107** is Google's own build. Its files say "Google Chrome" and
+  point to Chrome's terms. Whether we may hand it on inside our app has to be settled before a wide
+  release; a Chromium build of our own is the alternative.
+
+macOS 13 is the oldest version that runs it.
+
+**Building it.** On an Apple Silicon Mac with Xcode 26 and Rust:
+
+```sh
+node scripts/build-desktop-artifact.ts --platform mac --target dmg --arch arm64
+node scripts/smoke-video-app.ts --app "/Applications/Workprint.app"
+```
+
+The second command checks every signature, then imports a clip, cuts a word and exports, and fails if
+the app touches an ffmpeg or a browser that is not its own. The workflow **Workprint for Mac**
+(`.github/workflows/video-editor-mac.yml`) does both on GitHub's machine when started by hand, and
+keeps the DMG and screenshots with the run.
+
+**Signing.** The app has an ad-hoc signature: valid, but naming nobody. Apple Silicon runs nothing
+without one. `scripts/sign-macos-ad-hoc.ts` signs everything inside the app, because one file
+missed makes macOS call a downloaded copy damaged, with no way to open it.
+
+To drop the warning testers see now, a paid Apple Developer account is needed. Then add a "Developer
+ID Application" certificate and an App Store Connect API key as repository secrets, pass them to the
+build with `--signed`, and turn on the hardened runtime with entitlements for JIT, unsigned executable
+memory, the camera, the microphone and Apple Events, for the app and for `chrome-headless-shell`.
+`--signed` currently also asks for T3 Code's passkey setup (`resolveMacPasskeySigningConfiguration`),
+which has to become optional.
+
+### Installing the test version
+
+For a Mac with an Apple chip and macOS 13 or later.
+
+1. Open the `.dmg` and drag Workprint to Applications.
+2. Open it from Applications. macOS says it could not verify the app. Click **Done**, not
+   **Move to Trash**.
+3. Open **System Settings > Privacy & Security**, scroll down to **Security**, and click **Open Anyway**
+   next to the message about Workprint. The button is there for about an hour after step 2.
+4. Click **Open Anyway** again and enter your password.
+
+This is needed once for each version. Control-click and Open no longer gets past the warning since
+macOS 15. If macOS says the app is damaged, the download is broken or badly signed: please report it
+and don't work around it.
 
 ## Upstream files we changed
 
@@ -78,6 +141,7 @@ Most changes are one import and one replaced name.
 | `packages/shared/src/managedPolicyFile.ts`                                                                                                                                                                                            | macOS managed preferences use our app id                                                                                   |
 | `apps/web/src/branding.ts`, `apps/web/vite.config.ts`, `apps/web/public/manifest.webmanifest`                                                                                                                                         | Window title, start page, web app name, dev port                                                                           |
 | `apps/desktop/scripts/electron-launcher.mjs`, `scripts/build-desktop-artifact.ts`                                                                                                                                                     | Bundle name, id, scheme and file names; a plain DMG background                                                             |
+| `README.md`                                                                                                                                                                                                                           | Says what this fork is, and that it is unofficial                                                                          |
 | `assets/{dev,prod,nightly}`, `apps/web/public` images                                                                                                                                                                                 | Our icon                                                                                                                   |
 
 ### Video
@@ -110,15 +174,16 @@ Each of these is a hook, a slot or a label; what it shows lives in `apps/web/src
 
 ### Build
 
-| Files                                                                                                         | Why                                                                                      |
-| ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `apps/server/vite.config.ts`                                                                                  | Builds the render worker beside the server; test alias                                   |
-| `scripts/lib/cli-external-packages.ts`, `scripts/build-desktop-artifact.ts`                                   | Keep HyperFrames out of the bundle and ship it as a package                              |
-| `pnpm-workspace.yaml`                                                                                         | Stops Puppeteer's install script, which downloads Chrome                                 |
-| `knip.jsonc`                                                                                                  | Knows the render package and the icon script are used                                    |
-| `scripts/lib/third-party-licenses.ts`, `third-party-licenses.config.json`, `third-party-licenses/spdx`        | Licence notices for HyperFrames, Puppeteer and libvips; our packages are not third party |
-| `vite.config.ts`, `apps/desktop/vite.config.ts`, `packages/client-runtime/vite.config.ts`                     | Test alias                                                                               |
-| `package.json` of `apps/{desktop,server,web}`, `packages/{contracts,shared,ssh}`, `scripts`; `pnpm-lock.yaml` | Dependencies                                                                             |
+| Files                                                                                                         | Why                                                                                                                                             |
+| ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/server/vite.config.ts`                                                                                  | Builds the render worker beside the server; test alias                                                                                          |
+| `scripts/lib/cli-external-packages.ts`, `scripts/build-desktop-artifact.ts`                                   | Keep HyperFrames out of the bundle and ship it as a package                                                                                     |
+| `scripts/build-desktop-artifact.ts`, `scripts/sign-macos.ts`                                                  | The Mac app carries the media tools and gets an ad-hoc signature; our small icons; no update zip without an update feed; our name as the author |
+| `pnpm-workspace.yaml`                                                                                         | Stops Puppeteer's install script, which downloads Chrome                                                                                        |
+| `knip.jsonc`                                                                                                  | Knows the render package and our scripts are used                                                                                               |
+| `scripts/lib/third-party-licenses.ts`, `third-party-licenses.config.json`, `third-party-licenses/spdx`        | Licence notices for HyperFrames, Puppeteer and libvips; our packages are not third party                                                        |
+| `vite.config.ts`, `apps/desktop/vite.config.ts`, `packages/client-runtime/vite.config.ts`                     | Test alias; bundles our name into the desktop app's start file                                                                                  |
+| `package.json` of `apps/{desktop,server,web}`, `packages/{contracts,shared,ssh}`, `scripts`; `pnpm-lock.yaml` | Dependencies                                                                                                                                    |
 
 `git diff --stat aeb0d6df6cb -- . ':!packages/product' ':!packages/video*'` shows the current list.
 
@@ -175,25 +240,18 @@ Run the tests of `packages/product`, `packages/video`, `apps/server/src/video`,
 
 Nothing here has run on macOS yet.
 
+- **HyperFrames and VideoToolbox.** Colour, speed and file size of an export, and HDR clips from an
+  iPhone.
+
 - **Playback.** HEVC and ProRes clips in Electron's player; scrubbing a
   long file; the footage picker and dropped files.
-
-- **Beside T3 Code.** Both open at once, with separate data (`~/.videoeditor`), ports, Dock icons and
-  `videoeditor://` links. Quit one: the other stays.
+- **Beside T3 Code.** Both open at once, with separate data (`~/.workprint`), ports, Dock icons and
+  `workprint://` links. Quit one: the other stays.
 - **Native modules.** `node-pty`, `koffi`, `ffi-rs`, `@napi-rs/keyring`, `onnxruntime-node`,
   `@transcribe-cpp` and `sharp` (HyperFrames uses it) load as arm64 inside the packaged app.
-- **ffmpeg and ffprobe.** None is shipped yet. A darwin-arm64 build has to be chosen, signed and put
-  outside the asar archive. A GPL build brings libx264; an LGPL build has to use VideoToolbox.
-- **Render browser.** `chrome-headless-shell` 158.0.8127.107 exists for `mac-arm64`. Google's builds
-  no longer support macOS 12. It needs a signature of its own and no quarantine flag.
-- **Render worker.** `renderWorker.mjs` starts from the packaged app with
-  `ELECTRON_RUN_AS_NODE=1`. HyperFrames reads files beside its modules, so it may need to be listed in
-  `asarUnpack` in `scripts/build-desktop-artifact.ts`.
-- **Signing and notarization.** Hardened runtime, entitlements for the helpers above, our own team
-  id. The unsigned build needs right-click, Open.
 - **Permissions.** Desktop, Documents and external disk prompts when importing media; the keychain
   item under the new name; microphone and screen capture prompts with the new name.
-- **Packaging.** `node scripts/build-desktop-artifact.ts --platform mac --target dmg --arch arm64`,
-  the DMG's look, and that no update check runs.
+- **Packaging.** Run the workflow above. Then install the DMG on a Mac by hand, with the steps for
+  testers, and check that no update check runs.
 - **Quality.** Export 1080p in both shapes and compare colour, sound sync and speed with this
   Linux build.

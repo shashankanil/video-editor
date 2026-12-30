@@ -27,7 +27,7 @@ const baseDir = (t3Home: string | undefined) =>
 
 it("never opens T3 Code's data, even when a T3 Code terminal passes its home on", () => {
   for (const inherited of [undefined, "/home/me/.t3", "/home/me/.t3/", "~/.t3"])
-    assert.strictEqual(baseDir(inherited), "/home/me/.videoeditor");
+    assert.strictEqual(baseDir(inherited), "/home/me/.workprint");
   assert.strictEqual(baseDir("/elsewhere"), "/elsewhere");
 });
 
@@ -39,13 +39,16 @@ it.effect("keeps its own Electron profile, which also holds the single-instance 
         isDevelopment,
         platform: "darwin",
       });
-      assert.match(profile, /^\/config\/videoeditor-/);
+      assert.match(profile, /^\/config\/workprint-/);
     }
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it("has its own desktop entry and control socket, and sends no usage data", () => {
-  assert.strictEqual(resolveLinuxDesktopEntryName(false), "app.videoeditor.VideoEditor.desktop");
+  assert.strictEqual(
+    resolveLinuxDesktopEntryName(false),
+    "io.github.shashankanil.workprint.desktop",
+  );
   const { address } = resolveDesktopAppControlAddress({
     stateDir: "/state",
     platform: "darwin",
@@ -53,7 +56,7 @@ it("has its own desktop entry and control socket, and sends no usage data", () =
     userId: 501,
     joinPath,
   });
-  assert.match(address, /^\/tmp\/videoeditor-501\//);
+  assert.match(address, /^\/tmp\/workprint-501\//);
   assert.strictEqual(
     resolveTelemetryStatus({ env: { T3CODE_TELEMETRY_ENABLED: "true" } }).effectiveTier,
     "off",
@@ -63,7 +66,7 @@ it("has its own desktop entry and control socket, and sends no usage data", () =
 it.effect("resolves the same home in the server", () =>
   Effect.gen(function* () {
     for (const inherited of [undefined, "", "/home/me/.t3", "/home/me/.t3/", "~/.t3"])
-      assert.strictEqual(yield* resolveBaseDir(inherited), "/home/me/.videoeditor");
+      assert.strictEqual(yield* resolveBaseDir(inherited), "/home/me/.workprint");
     assert.strictEqual(yield* resolveBaseDir("/elsewhere"), "/elsewhere");
   }).pipe(
     Effect.provideService(HostProcess.HomeDirectory, "/home/me"),
@@ -73,7 +76,7 @@ it.effect("resolves the same home in the server", () =>
 
 it("has its own port, service and window origin", () => {
   assert.strictEqual(DEFAULT_PORT, 4783);
-  assert.strictEqual(BOOT_SERVICE_UNIT_FILE, "videoeditor.service");
-  assert.strictEqual(BOOT_SERVICE_LAUNCHD_LABEL, "app.videoeditor.desktop.service");
-  assert.include(DESKTOP_RENDERER_ORIGINS, "videoeditor://app");
+  assert.strictEqual(BOOT_SERVICE_UNIT_FILE, "workprint.service");
+  assert.strictEqual(BOOT_SERVICE_LAUNCHD_LABEL, "io.github.shashankanil.workprint.service");
+  assert.include(DESKTOP_RENDERER_ORIGINS, "workprint://app");
 });
