@@ -109,7 +109,9 @@ pub fn main() {
                 let Served { status, headers, body } = web::serve(&app, request.uri().path(), range);
                 let mut response = Response::builder().status(status);
                 for (name, value) in headers { response = response.header(name, value); }
-                answer.respond(response.body(body).unwrap());
+                let response = response.body(body).unwrap();
+                // The player drops requests when it moves on, on the main thread. Answering there too means never answering a dropped one.
+                let _ = handle.run_on_main_thread(move || answer.respond(response));
             });
         })
         .invoke_handler(tauri::generate_handler![view, run, watching, answered, skills, agents, engines, link, unlink, set_up, reveal, tested])

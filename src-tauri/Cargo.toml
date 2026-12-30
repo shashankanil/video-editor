@@ -55,5 +55,5 @@ incremental = false
 opt-level = "s"
 lto = true
 codegen-units = 1
-panic = "abort"
+# No `panic = "abort"`: macOS raises exceptions that have to be caught, and it would turn them into crashes.
 strip = true
