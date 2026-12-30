@@ -1,10 +1,12 @@
 // Turns a design into a page and moves it to a point in time. The preview, the design page and the
 // export all use this, so they match.
+import { MEDIA } from './base.js'
+
 const escape = (text) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
 function value(field, values) {
   const given = values?.[field.key] ?? field.default
-  if (field.kind === 'image') return given ? `media://localhost/file/${encodeURIComponent(given)}` : 'data:,'
+  if (field.kind === 'image') return given ? `${MEDIA}/file/${encodeURIComponent(given)}` : 'data:,'
   // Colours go into CSS, so nothing but a colour may pass.
   if (field.kind === 'color') return /^[#\w(),.%\s/-]{1,60}$/.test(given) ? given : field.default
   return escape(given)

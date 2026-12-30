@@ -1,7 +1,7 @@
 //! The library, films and designs, and every edit that can be made to them.
 //! The window and connected agents both go through [`Store::edit`], so undo covers both.
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
@@ -15,6 +15,8 @@ pub enum Kind {
     Video,
     Audio,
     Image,
+    /// A 3D model, for scenes.
+    Model,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -31,6 +33,43 @@ pub struct Asset {
     pub note: String,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Goes up when the file is replaced, so nothing shows the old one.
+    #[serde(default)]
+    pub version: u32,
+}
+
+/// What draws a scene.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Engine {
+    Three,
+    Shader,
+    Blender,
+    Cuda,
+}
+
+/// A picture made by code. Rendering it makes a video in the library.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Scene {
+    pub id: String,
+    pub name: String,
+    pub engine: Engine,
+    pub code: String,
+    pub duration: f64,
+    /// Library files the code uses, by the names it uses for them.
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
+    /// Knobs: things to change without touching the code.
+    #[serde(default)]
+    pub fields: Vec<Field>,
+    #[serde(default)]
+    pub values: BTreeMap<String, String>,
+    /// The video made from it, once it has been rendered.
+    #[serde(default)]
+    pub asset: Option<String>,
+    /// The code or length has changed since then.
+    #[serde(default)]
+    pub stale: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -140,9 +179,29 @@ impl Film {
 pub struct Field {
     pub key: String,
     pub label: String,
-    /// `text`, `color` or `image` (an image asset's id).
+    /// `text`, `color`, `image` (an image asset's id) or, in scenes, `number`.
     pub kind: String,
     pub default: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+}
+
+impl Scene {
+    /// Whether two would draw the same thing.
+    fn same(&self, other: &Self) -> bool {
+        (&self.engine, &self.code, self.duration, &self.files, &self.fields, &self.values) == (&other.engine, &other.code, other.duration, &other.files, &other.fields, &other.values)
+    }
+}
+
+fn check_fields(fields: &[Field], kinds: &[&str]) -> Result<()> {
+    for field in fields {
+        ensure!(kinds.contains(&field.kind.as_str()), "field kind must be one of {}", kinds.join(", "));
+        ensure!(field.key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && field.key.starts_with(|c: char| c.is_ascii_alphabetic()),
+            "field key {:?} may use only letters, digits and _, and starts with a letter", field.key);
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -165,6 +224,8 @@ pub struct Data {
     pub films: Vec<Film>,
     #[serde(default)]
     pub designs: Vec<Design>,
+    #[serde(default)]
+    pub scenes: Vec<Scene>,
     /// The film that is open.
     #[serde(default)]
     pub film: String,
@@ -177,12 +238,28 @@ impl Data {
     pub fn design(&self, id: &str) -> Result<&Design> {
         self.designs.iter().find(|d| d.id == id).with_context(|| format!("no design with id {id}"))
     }
+    pub fn scene(&self, id: &str) -> Result<&Scene> {
+        self.scenes.iter().find(|s| s.id == id).with_context(|| format!("no scene with id {id}"))
+    }
     pub fn film(&self) -> Result<&Film> {
         self.films.iter().find(|f| f.id == self.film).context("no film is open; call new_film")
     }
     fn film_mut(&mut self) -> Result<&mut Film> {
         let id = &self.film;
         self.films.iter_mut().find(|f| &f.id == id).context("no film is open; call new_film")
+    }
+
+    fn check_scene(&self, scene: &Scene) -> Result<()> {
+        for (key, id) in &scene.files {
+            ensure!(key.starts_with(|c: char| c.is_ascii_alphabetic()) && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'), "the file name {key:?} may use only letters, digits and _, and starts with a letter");
+            self.asset(id)?;
+        }
+        for (key, value) in &scene.values {
+            let field = scene.fields.iter().find(|f| &f.key == key).with_context(|| format!("{} has no field {key}; it has: {}", scene.name, scene.fields.iter().map(|f| f.key.as_str()).collect::<Vec<_>>().join(", ")))?;
+            ensure!(field.kind != "number" || value.parse::<f64>().is_ok_and(f64::is_finite), "{key} must be a number");
+            ensure!(field.kind != "color" || (value.len() == 7 && value.starts_with('#') && value[1..].chars().all(|c| c.is_ascii_hexdigit())), "{key} must be a colour like #ff3b5c");
+        }
+        Ok(())
     }
 
     /// Check a clip against its source, and pull it inside the source's length.
@@ -201,10 +278,9 @@ impl Data {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "edit", rename_all = "snake_case")]
 pub enum Edit {
-    NewFilm { name: String, #[serde(default)] shape: Option<String> },
+    NewFilm { name: String },
     OpenFilm { film: String },
     RenameFilm { name: String },
-    SetShape { shape: String },
     DeleteFilm { film: String },
     AddClip { asset: String, #[serde(default)] start: f64, #[serde(default)] end: Option<f64>, #[serde(default)] index: Option<usize> },
     SetClips { clips: Vec<NewClip> },
@@ -219,6 +295,10 @@ pub enum Edit {
     RemoveDesign { placed: String },
     SaveDesign { #[serde(default)] design: Option<String>, name: String, #[serde(default)] description: String, html: String, #[serde(default)] fields: Vec<Field>, #[serde(default)] duration: Option<f64> },
     DeleteDesign { design: String },
+    SaveScene { #[serde(default)] scene: Option<String>, name: String, engine: Engine, code: String, #[serde(default)] duration: Option<f64>, #[serde(default)] files: BTreeMap<String, String>, #[serde(default)] fields: Vec<Field>, #[serde(default)] values: BTreeMap<String, String> },
+    /// Turn a scene's knobs, and leave its code alone.
+    UpdateScene { scene: String, #[serde(default)] name: Option<String>, #[serde(default)] duration: Option<f64>, #[serde(default)] files: BTreeMap<String, String>, #[serde(default)] values: BTreeMap<String, String> },
+    DeleteScene { scene: String },
     UpdateAsset { asset: String, #[serde(default)] name: Option<String>, #[serde(default)] note: Option<String>, #[serde(default)] tags: Option<Vec<String>> },
     RemoveAsset { asset: String },
 }
@@ -236,15 +316,6 @@ pub struct NewClip {
     pub end: Option<f64>,
 }
 
-fn shape(name: &str) -> Result<(u32, u32)> {
-    Ok(match name {
-        "wide" => (1920, 1080),
-        "tall" => (1080, 1920),
-        "square" => (1080, 1080),
-        other => bail!("shape must be wide, tall or square, not {other}"),
-    })
-}
-
 fn seconds(value: f64) -> String {
     if value >= 60.0 { format!("{}:{:02}", value as u64 / 60, value as u64 % 60) } else { format!("{value:.1} s") }
 }
@@ -253,9 +324,8 @@ impl Edit {
     /// Apply the edit, and say what it did in a few words.
     fn apply(self, data: &mut Data) -> Result<String> {
         Ok(match self {
-            Edit::NewFilm { name, shape: s } => {
-                let (width, height) = shape(s.as_deref().unwrap_or("wide"))?;
-                let film = Film { id: new_id("f"), name: name.clone(), width, height, clips: vec![], overlays: vec![] };
+            Edit::NewFilm { name } => {
+                let film = Film { id: new_id("f"), name: name.clone(), width: 1920, height: 1080, clips: vec![], overlays: vec![] };
                 data.film = film.id.clone();
                 data.films.push(film);
                 format!("Started {name}")
@@ -270,12 +340,6 @@ impl Edit {
                 ensure!(!name.trim().is_empty(), "a film needs a name");
                 data.film_mut()?.name = name.clone();
                 format!("Renamed the film to {name}")
-            }
-            Edit::SetShape { shape: s } => {
-                let (width, height) = shape(&s)?;
-                let film = data.film_mut()?;
-                (film.width, film.height) = (width, height);
-                format!("Made the film {s}")
             }
             Edit::DeleteFilm { film } => {
                 let index = data.films.iter().position(|f| f.id == film).context("no film with that id")?;
@@ -399,11 +463,7 @@ impl Edit {
             Edit::SaveDesign { design, name, description, html, fields, duration } => {
                 ensure!(!name.trim().is_empty(), "a design needs a name");
                 ensure!(html.len() <= 200_000, "a design can be at most 200 KB of HTML");
-                for field in &fields {
-                    ensure!(["text", "color", "image"].contains(&field.kind.as_str()), "field kind must be text, color or image");
-                    ensure!(field.key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !field.key.is_empty(),
-                        "field key {:?} may use only letters, digits and _", field.key);
-                }
+                check_fields(&fields, &["text", "color", "image"])?;
                 let duration = duration.unwrap_or(4.0);
                 ensure!((0.2..=600.0).contains(&duration), "duration must be 0.2 to 600 seconds");
                 let mut new = Design { id: new_id("d"), name: name.clone(), description, html, fields, duration, built_in: false };
@@ -428,6 +488,45 @@ impl Edit {
                 ensure!(!data.films.iter().any(|f| f.overlays.iter().any(|o| o.design == design)), "{name} is used in a film");
                 data.designs.retain(|d| d.id != design);
                 format!("Deleted the design {name}")
+            }
+            Edit::SaveScene { scene, name, engine, code, duration, files, fields, values } => {
+                ensure!(!name.trim().is_empty(), "a scene needs a name");
+                ensure!(!code.trim().is_empty() && code.len() <= 400_000, "a scene needs code, 400 KB at most");
+                let duration = duration.unwrap_or(5.0);
+                ensure!((0.1..=600.0).contains(&duration), "duration must be 0.1 to 600 seconds");
+                check_fields(&fields, &["text", "color", "number"])?;
+                let mut new = Scene { id: new_id("s"), name: name.clone(), engine, code, duration, files, fields, values, asset: None, stale: false };
+                data.check_scene(&new)?;
+                match scene {
+                    Some(id) => {
+                        let old = data.scenes.iter_mut().find(|s| s.id == id).context("no scene with that id")?;
+                        (new.id, new.asset, new.stale) = (id, old.asset.clone(), old.stale || !old.same(&new));
+                        *old = new;
+                        format!("Updated the scene {name}")
+                    }
+                    None => {
+                        data.scenes.push(new);
+                        format!("Made the scene {name}")
+                    }
+                }
+            }
+            Edit::UpdateScene { scene, name, duration, files, values } => {
+                let old = data.scene(&scene)?;
+                let mut new = old.clone();
+                if let Some(name) = name { ensure!(!name.trim().is_empty(), "a scene needs a name"); new.name = name; }
+                if let Some(duration) = duration { ensure!((0.1..=600.0).contains(&duration), "duration must be 0.1 to 600 seconds"); new.duration = duration; }
+                new.files.extend(files);
+                new.values.extend(values);
+                data.check_scene(&new)?;
+                new.stale |= !old.same(&new);
+                let text = format!("Changed {}", new.name);
+                *data.scenes.iter_mut().find(|s| s.id == scene).unwrap() = new;
+                text
+            }
+            Edit::DeleteScene { scene } => {
+                let name = data.scene(&scene)?.name.clone();
+                data.scenes.retain(|s| s.id != scene);
+                format!("Deleted the scene {name}")
             }
             Edit::UpdateAsset { asset, name, note, tags } => {
                 let found = data.assets.iter_mut().find(|a| a.id == asset).context("no asset with that id")?;
@@ -489,7 +588,7 @@ impl Store {
         data.designs.retain(|d| !d.built_in);
         data.designs.splice(0..0, built_in);
         if data.films.is_empty() {
-            Edit::NewFilm { name: "Untitled".into(), shape: None }.apply(&mut data)?;
+            Edit::NewFilm { name: "Untitled".into() }.apply(&mut data)?;
         }
         Ok(Self { data, file, undo: vec![], redo: vec![] })
     }
@@ -531,6 +630,29 @@ impl Store {
         Ok(asset)
     }
 
+    /// Record the video made from a scene. A second render replaces the first wherever it is used.
+    pub fn rendered(&mut self, scene: &Scene, mut video: Asset) -> Result<Asset> {
+        let known = scene.asset.clone().or_else(|| self.data.scene(&scene.id).ok()?.asset.clone()).and_then(|id| self.data.asset(&id).ok().cloned());
+        if let Some(old) = known {
+            (video.id, video.version, video.note, video.tags) = (old.id, old.version + 1, old.note, old.tags);
+        }
+        let place = |data: &mut Data| {
+            match data.assets.iter_mut().find(|a| a.id == video.id) { Some(a) => *a = video.clone(), None => data.assets.push(video.clone()) }
+            for clip in data.films.iter_mut().flat_map(|f| &mut f.clips).filter(|c| c.asset == video.id) {
+                clip.end = clip.end.min(video.duration);
+                clip.start = clip.start.min((clip.end - MIN_LENGTH).max(0.0));
+            }
+            if let Some(s) = data.scenes.iter_mut().find(|s| s.id == scene.id) {
+                s.asset = Some(video.id.clone());
+                s.stale = !s.same(scene);
+            }
+        };
+        place(&mut self.data);
+        for step in self.undo.iter_mut().chain(&mut self.redo) { place(&mut step.before); }
+        self.save()?;
+        Ok(video)
+    }
+
     pub fn undo(&mut self) -> Result<String> {
         let step = self.undo.pop().context("nothing to undo")?;
         let after = std::mem::replace(&mut self.data, step.before);
@@ -558,11 +680,11 @@ mod tests {
     fn store() -> Store {
         let file = std::env::temp_dir().join(new_id("workprint-test-")).with_extension("json");
         let design = Design { id: "title".into(), name: "Title".into(), description: String::new(), html: String::new(),
-            fields: vec![Field { key: "text".into(), label: "Text".into(), kind: "text".into(), default: String::new() }], duration: 2.0, built_in: true };
+            fields: vec![Field { key: "text".into(), label: "Text".into(), kind: "text".into(), default: String::new(), min: None, max: None }], duration: 2.0, built_in: true };
         let mut store = Store::open(file, vec![design]).unwrap();
         for id in ["a", "b"] {
             store.add_asset(Asset { id: id.into(), name: id.into(), path: id.into(), kind: Kind::Video, duration: 10.0,
-                width: 1920, height: 1080, fps: 30.0, note: String::new(), tags: vec![] }).unwrap();
+                width: 1920, height: 1080, fps: 30.0, note: String::new(), tags: vec![], version: 0 }).unwrap();
             store.edit(Edit::AddClip { asset: id.into(), start: 0.0, end: None, index: None }).unwrap();
         }
         store
@@ -617,6 +739,24 @@ mod tests {
         s.redo().unwrap();
         assert_eq!(clips(&s).len(), 3);
         assert_eq!(Store::open(s.file.clone(), vec![]).unwrap().data.film().unwrap().clips.len(), 3);
+    }
+
+    #[test]
+    fn rendering_a_scene_again_replaces_its_video_even_after_undo() {
+        let mut s = store();
+        s.edit(Edit::SaveScene { scene: None, name: "Rings".into(), engine: Engine::Three, code: "1".into(), duration: Some(5.0), files: BTreeMap::new(), fields: vec![], values: BTreeMap::new() }).unwrap();
+        let video = |id: &str, duration| Asset { id: id.into(), path: id.into(), duration, ..store().data.assets[0].clone() };
+        let first = s.rendered(&s.data.scenes[0].clone(), video("v1", 5.0)).unwrap();
+        s.edit(Edit::AddClip { asset: first.id.clone(), start: 0.0, end: None, index: None }).unwrap();
+        s.edit(Edit::SaveScene { scene: Some(s.data.scenes[0].id.clone()), name: "Rings".into(), engine: Engine::Three, code: "2".into(), duration: Some(3.0), files: BTreeMap::new(), fields: vec![], values: BTreeMap::new() }).unwrap();
+        assert!(s.data.scenes[0].stale);
+        let again = s.rendered(&s.data.scenes[0].clone(), video("v2", 3.0)).unwrap();
+        assert_eq!((again.id.as_str(), again.version), ("v1", 1));
+        assert!(!s.data.scenes[0].stale);
+        assert_eq!(s.data.film().unwrap().clips[2].end, 3.0);
+        s.undo().unwrap();
+        assert_eq!(s.data.asset("v1").unwrap().path, PathBuf::from("v2"));
+        assert!(s.data.scenes[0].stale, "the older code no longer matches the video");
     }
 
     #[test]

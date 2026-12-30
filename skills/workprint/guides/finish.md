@@ -8,5 +8,5 @@ description: Check a film and export it. Use when the user wants the finished fi
 1. `get_state`. Read every design's text for spelling, and check that none runs past the end or overlaps another by accident.
 2. `look` at the first frame, the last frame, both sides of each join, and the middle of each design.
 3. Fix clear mistakes. Ask about matters of taste.
-4. If it will be posted somewhere, check the shape: tall for Reels, Shorts and TikTok, wide for YouTube and most sites.
-5. `export`, then `export_status` every few seconds until it is done. Give the user the file's path, length and shape.
+4. `list_scenes`. If one in the film is `stale`, its code changed after it was rendered: `render_scene` it again.
+5. `export`, then `export_status` every few seconds until it is done. Give the user the file's path and length. If you are on a different computer from Workprint, use `download_url`.

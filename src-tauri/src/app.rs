@@ -1,14 +1,17 @@
 //! What the app can do. The window calls [`App::run`] through a Tauri command, agents through MCP.
 
-use crate::{media::{self, Drawn, EXPORT_FPS}, render::Renderer, store::*};
+use crate::{machines::Machine, media::{self, Drawn, FPS}, render::Renderer, scenes::{self, Work}, store::*};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap, fs, path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::{AtomicBool, Ordering}},
+    time::{Duration, Instant},
 };
-use tauri::{AppHandle, Emitter};
+
+/// Tells the window that something happened. The server has none, so there it does nothing.
+pub type Tell = Box<dyn Fn(&str, Value) + Send + Sync>;
 
 pub enum Reply {
     Text(String),
@@ -32,15 +35,28 @@ pub struct Skill {
     pub name: String,
     pub description: String,
     pub text: String,
+    pub own: bool,
 }
 
+/// A link that lets another computer send or fetch one file, for a while.
+#[derive(Clone)]
+pub struct Pass { pub file: Option<PathBuf>, pub made: Instant }
+
 pub struct App {
-    handle: AppHandle,
-    store: Mutex<Store>,
-    pub skills: PathBuf,
+    pub tell: Tell,
+    pub store: Mutex<Store>,
+    pub folder: PathBuf,
+    pub cache: PathBuf,
     pub token: String,
     exports: PathBuf,
-    renderer: Renderer,
+    pub renderer: Renderer,
+    pub work: Work,
+    pub machines: Mutex<Vec<Machine>>,
+    /// Files of scenes sent here by other computers. They aren't in the library.
+    pub guests: Mutex<BTreeMap<String, PathBuf>>,
+    pub passes: Mutex<BTreeMap<String, Pass>>,
+    /// Where other computers reach this one.
+    pub address: String,
     export: Mutex<Export>,
     stop: AtomicBool,
     /// Agents that have connected since the app opened.
@@ -49,7 +65,14 @@ pub struct App {
     watching: Mutex<Value>,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+/// Where everything is kept. Tests use their own folder, so they never touch the user's library.
+pub fn home() -> PathBuf {
+    if let Some(p) = std::env::var_os("WORKPRINT_HOME") { return p.into(); }
+    let user = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    user.join(if cfg!(target_os = "macos") { "Library/Application Support/io.github.shashankanil.workprint.player" } else { ".local/share/workprint" })
+}
+
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -57,7 +80,7 @@ fn args<T: DeserializeOwned>(value: Value) -> Result<T> {
     serde_json::from_value(value).context("those arguments don't fit")
 }
 
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+pub async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     tokio::task::spawn_blocking(work).await?
 }
 
@@ -66,7 +89,7 @@ macro_rules! built_in {
 }
 
 /// The designs that come with the app. The first line of each file describes it.
-fn built_in_designs() -> Vec<Design> {
+pub fn built_in_designs() -> Vec<Design> {
     #[derive(Deserialize)]
     struct Head { name: String, description: String, duration: f64, fields: Vec<Field> }
     built_in!("title", "lower-third", "caption", "chapter", "number", "quote", "logo", "end-card").into_iter().map(|(id, file)| {
@@ -76,27 +99,36 @@ fn built_in_designs() -> Vec<Design> {
     }).collect()
 }
 
-const SKILLS: [(&str, &str); 4] = [
-    ("first-cut", include_str!("../../skills/first-cut/SKILL.md")),
-    ("tighten", include_str!("../../skills/tighten/SKILL.md")),
-    ("make-a-design", include_str!("../../skills/make-a-design/SKILL.md")),
-    ("finish", include_str!("../../skills/finish/SKILL.md")),
-];
+/// The one skill agents get: a short start, and a guide for each kind of work.
+const SKILL: &str = include_str!("../../skills/workprint/SKILL.md");
+macro_rules! guides { ($($name:literal),*) => { [$(($name, include_str!(concat!("../../skills/workprint/guides/", $name, ".md")))),*] }; }
+pub const GUIDES: [(&str, &str); 8] = guides!("first-cut", "tighten", "finish", "designs", "scenes", "blender", "cuda", "remote");
 
-/// Put the app's skills in the user's folder. One the user has edited is left alone.
-fn place_skills(folder: &Path) -> Result<()> {
-    let shipped = folder.join(".shipped");
-    fs::create_dir_all(&shipped)?;
-    for (name, text) in SKILLS {
-        let (file, copy) = (folder.join(name).join("SKILL.md"), shipped.join(name));
-        let now = fs::read(&file).ok();
-        if now.is_none() || now == fs::read(&copy).ok() {
-            fs::create_dir_all(folder.join(name))?;
-            fs::write(&file, text)?;
-            fs::write(&copy, text)?;
-        }
-    }
+/// What a skill says it is for, from its first lines.
+pub fn about(text: &str) -> Option<String> {
+    let raw = text.lines().take(10).find_map(|l| l.strip_prefix("description:"))?.trim();
+    Some(serde_json::from_str(raw).unwrap_or_else(|_| raw.to_string()))
+}
+
+pub fn write_skill(folder: &Path) -> Result<()> {
+    fs::create_dir_all(folder.join("guides"))?;
+    fs::write(folder.join("SKILL.md"), SKILL)?;
+    for (name, text) in GUIDES { fs::write(folder.join("guides").join(format!("{name}.md")), text)?; }
     Ok(())
+}
+
+/// Put ours beside the user's own. The four separate skills of 0.2 are now guides.
+pub fn place_skills() -> Result<PathBuf> {
+    let folder = home().join("skills");
+    fs::create_dir_all(&folder)?;
+    let shipped = folder.join(".shipped");
+    for old in ["first-cut", "tighten", "make-a-design", "finish"] {
+        let file = folder.join(old).join("SKILL.md");
+        if let (Ok(now), Ok(copy)) = (fs::read(&file), fs::read(shipped.join(old))) && now == copy { let _ = fs::remove_dir_all(folder.join(old)); }
+    }
+    let _ = fs::remove_dir_all(shipped);
+    write_skill(&folder.join("workprint"))?;
+    Ok(folder)
 }
 
 fn secret(file: &Path) -> Result<String> {
@@ -109,23 +141,34 @@ fn secret(file: &Path) -> Result<String> {
 }
 
 impl App {
-    pub fn open(handle: AppHandle, folder: &Path, exports: PathBuf) -> Result<Self> {
-        fs::create_dir_all(folder)?;
-        let skills = folder.join("skills");
-        place_skills(&skills)?;
+    pub fn open(tell: Tell, exports: PathBuf, cache: PathBuf, address: String, renderer: Renderer) -> Result<Self> {
+        let folder = home();
+        fs::create_dir_all(&folder)?;
+        fs::create_dir_all(&cache)?;
+        place_skills()?;
         Ok(Self {
             store: Mutex::new(Store::open(folder.join("library.json"), built_in_designs())?),
             token: secret(&folder.join("token"))?,
-            renderer: Renderer::new(handle.clone()),
-            handle, skills, exports,
+            machines: Mutex::new(fs::read(folder.join("machines.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
+            tell, renderer, exports, cache, address, folder,
+            work: Work::default(), guests: Mutex::default(), passes: Mutex::default(),
             export: Mutex::default(), stop: AtomicBool::new(false), agents: Mutex::default(), watching: Mutex::new(Value::Null),
         })
     }
 
-    pub fn renderer(&self) -> &Renderer { &self.renderer }
+    /// An asset's file, and how many times it has been replaced.
+    pub fn asset_file(&self, id: &str) -> Option<(PathBuf, u32)> {
+        lock(&self.store).data.asset(id).ok().map(|a| (a.path.clone(), a.version)).or_else(|| lock(&self.guests).get(id).map(|p| (p.clone(), 0)))
+    }
 
-    pub fn asset_path(&self, id: &str) -> Option<PathBuf> {
-        lock(&self.store).data.asset(id).ok().map(|a| a.path.clone())
+    /// Make a link that works for an hour. It is unguessable, and good for one file.
+    fn pass(&self, file: Option<PathBuf>, way: &str, name: &str) -> String {
+        let secret: String = (0..4).map(|_| new_id("")).collect();
+        let mut passes = lock(&self.passes);
+        passes.retain(|_, p| p.made.elapsed() < Duration::from_secs(3600));
+        passes.insert(secret.clone(), Pass { file, made: Instant::now() });
+        let name: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || ".-_".contains(c) { c } else { '-' }).collect();
+        format!("{}/{way}/{secret}/{name}", self.address)
     }
 
     /// Everything the window needs to draw itself.
@@ -133,10 +176,10 @@ impl App {
         let store = lock(&self.store);
         let missing: Vec<_> = store.data.assets.iter().filter(|a| !a.path.exists()).map(|a| &a.id).collect();
         json!({"data": store.data, "missing": missing, "can_undo": store.can_undo(), "can_redo": store.can_redo(),
-            "export": *lock(&self.export), "agents": *lock(&self.agents)})
+            "export": *lock(&self.export), "agents": *lock(&self.agents), "rendering": *lock(&self.work.scenes), "machines": *lock(&self.machines)})
     }
 
-    fn changed(&self) { let _ = self.handle.emit("changed", self.view()); }
+    pub fn changed(&self) { (self.tell)("changed", self.view()); }
 
     pub fn seen(&self, agent: String) {
         let mut agents = lock(&self.agents);
@@ -146,11 +189,12 @@ impl App {
         self.changed();
     }
 
+    #[cfg(feature = "desktop")]
     pub fn watching(&self, now: Value) { *lock(&self.watching) = now; }
 
     fn did(&self, who: &str, text: String) -> Reply {
         self.changed();
-        let _ = self.handle.emit("did", json!({"who": who, "text": text}));
+        (self.tell)("did", json!({"who": who, "text": text}));
         Reply::Text(text)
     }
 
@@ -161,7 +205,13 @@ impl App {
         #[derive(Deserialize)] struct Look { #[serde(default)] asset: Option<String>, times: Vec<f64> }
         #[derive(Deserialize)] struct One { design: String }
         #[derive(Deserialize)] struct Named { skill: String }
+        #[derive(Deserialize)] struct Which { scene: String, #[serde(default)] times: Vec<f64>, #[serde(default)] on: Option<String> }
+        #[derive(Deserialize)] struct Start { starter: String, #[serde(default)] name: Option<String>, #[serde(default)] files: BTreeMap<String, String>, #[serde(default)] values: BTreeMap<String, String> }
+        #[derive(Deserialize)] struct Needs { engine: Engine }
+        #[derive(Deserialize)] struct Name { name: String }
+        #[derive(Deserialize)] struct Fetch { #[serde(default)] asset: Option<String> }
         #[derive(Deserialize)] struct NewSkill { skill: String, description: String, text: String }
+        if !who.is_empty() && !lock(&self.agents).contains(&who) { self.seen(who.clone()); }
         Ok(match name.as_str() {
             "get_state" => Reply::Json(self.state()?),
             "list_assets" => {
@@ -199,8 +249,8 @@ impl App {
             }
             "play" => {
                 if let Some(id) = value.get("asset").and_then(Value::as_str) { lock(&self.store).data.asset(id)?; }
-                self.handle.emit("play", value)?;
-                Reply::Text("The user is seeing it now".into())
+                (self.tell)("play", value);
+                Reply::Text(if cfg!(feature = "desktop") { "The user is seeing it now" } else { "Nobody is watching: this Workprint has no window. Use look." }.into())
             }
             "undo" => { let text = lock(&self.store).undo()?; self.did(&who, text) }
             "redo" => { let text = lock(&self.store).redo()?; self.did(&who, text) }
@@ -209,6 +259,50 @@ impl App {
                 Reply::Json(store.data.designs.iter().map(|d| json!({"id": d.id, "name": d.name, "description": d.description, "duration": d.duration, "fields": d.fields})).collect())
             }
             "get_design" => { let One { design } = args(value)?; Reply::Json(json!(lock(&self.store).data.design(&design)?)) }
+            "list_scenes" => {
+                let store = lock(&self.store);
+                let work = lock(&self.work.scenes);
+                let own: Vec<_> = store.data.scenes.iter().map(|s| json!({"id": s.id, "name": s.name, "engine": s.engine, "duration": s.duration, "files": s.files, "fields": s.fields, "values": s.values, "asset": s.asset, "stale": s.stale, "rendering": work.get(&s.id)})).collect();
+                Reply::Json(json!({"scenes": own, "starters": *scenes::STARTERS}))
+            }
+            "start_scene" => {
+                let Start { starter, name, files, values } = args(value)?;
+                let edit = scenes::begin(&lock(&self.store).data, &starter, name, files, values)?;
+                let (text, id) = { let mut store = lock(&self.store); (store.edit(edit)?, store.data.scenes.last().unwrap().id.clone()) };
+                self.did(&who, text.clone());
+                Reply::Json(json!({"done": text, "id": id}))
+            }
+            "get_scene" => { let Which { scene, .. } = args(value)?; Reply::Json(json!(lock(&self.store).data.scene(&scene)?)) }
+            "preview_scene" => { let Which { scene, times, on } = args(value)?; self.preview_scene(&scene, times, on.as_deref()).await? }
+            "render_scene" => {
+                let Which { scene, on, .. } = args(value)?;
+                Reply::Text(format!("Rendering on {}; follow it with scene_status", self.clone().render_scene(&scene, on.as_deref())?))
+            }
+            "scene_status" => { let Which { scene, .. } = args(value)?; Reply::Json(json!(lock(&self.work.scenes).get(&scene).context("that scene hasn't been rendered since Workprint opened; see list_scenes")?)) }
+            "cancel_scene" => { let Which { scene, .. } = args(value)?; self.stop_scene(&scene); Reply::Text("Stopping".into()) }
+            "list_environments" => {
+                let mut here = blocking(|| Ok(scenes::environments())).await?;
+                here["setup"] = json!(*lock(&self.work.setup));
+                let linked: Vec<_> = lock(&self.machines).iter().map(|m| json!({"name": m.name, "engines": m.about["engines"], "card": m.about["card"]})).collect();
+                Reply::Json(json!({"here": here, "linked": linked}))
+            }
+            "set_up_environment" => { let Needs { engine } = args(value)?; self.clone().start_setup(engine)?; Reply::Text("Started; follow it with list_environments".into()) }
+            "upload_url" => {
+                let Name { name } = args(value)?;
+                let file = Path::new(&name).file_name().and_then(|n| n.to_str()).context("give a file name")?;
+                ensure!(media::kind_of(file.as_ref()).is_some(), "Workprint can't open that kind of file");
+                let url = self.pass(None, "put", file);
+                Reply::Json(json!({"url": url, "how": format!("curl -T '<file>' '{url}'"), "note": "Works once, for an hour. The answer is the new asset."}))
+            }
+            "download_url" => {
+                let Fetch { asset } = args(value)?;
+                let file = match asset {
+                    Some(id) => self.asset_file(&id).with_context(|| format!("no asset with id {id}"))?.0,
+                    None => match &*lock(&self.export) { Export::Done { path } => path.clone(), _ => bail!("no finished export; call export first, or name an asset") },
+                };
+                let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                Reply::Json(json!({"url": self.pass(Some(file), "get", &name), "note": "Works for an hour."}))
+            }
             "export" => { self.clone().start_export()?; Reply::Text("Export started; follow it with export_status".into()) }
             "export_status" => Reply::Json(json!(*lock(&self.export))),
             "cancel_export" => { self.stop.store(true, Ordering::Relaxed); Reply::Text("Stopping".into()) }
@@ -219,17 +313,26 @@ impl App {
                 ensure!(plain(&skill), "a skill's name may use only lowercase letters, digits and hyphens");
                 ensure!(!description.contains(['\n', '\r']) && !description.is_empty(), "the description must be one line");
                 ensure!(text.len() <= 100_000, "a skill can be at most 100 KB");
-                fs::create_dir_all(self.skills.join(&skill))?;
+                ensure!(skill != "workprint" && !GUIDES.iter().any(|g| g.0 == skill), "Workprint already has a guide called {skill}");
+                let folder = self.folder.join("skills").join(&skill);
+                fs::create_dir_all(&folder)?;
                 // A JSON string is also a valid YAML one, whatever it contains.
-                fs::write(self.skills.join(&skill).join("SKILL.md"), format!("---\nname: {skill}\ndescription: {}\n---\n\n{text}\n", json!(description)))?;
+                fs::write(folder.join("SKILL.md"), format!("---\nname: {skill}\ndescription: {}\n---\n\n{text}\n", json!(description)))?;
                 self.did(&who, format!("Saved the skill {skill}"))
             }
             _ => {
                 let Value::Object(mut fields) = value else { bail!("those arguments don't fit") };
                 fields.insert("edit".into(), name.clone().into());
                 let edit: Edit = args(Value::Object(fields))?;
-                let text = lock(&self.store).edit(edit)?;
+                let (text, new) = {
+                    let mut store = lock(&self.store);
+                    let ids = |s: &Store| -> Vec<String> { s.data.designs.iter().map(|d| d.id.clone()).chain(s.data.scenes.iter().map(|s| s.id.clone())).collect() };
+                    let before = ids(&store);
+                    let text = store.edit(edit)?;
+                    (text, ids(&store).into_iter().find(|id| !before.contains(id)))
+                };
                 self.did(&who, text.clone());
+                if ["save_scene", "save_design"].contains(&name.as_str()) { return Ok(Reply::Json(json!({"done": text, "id": new}))); }
                 // Agents need the new ids and times; the window gets them from the event.
                 if who.is_empty() { Reply::Text(String::new()) } else { Reply::Json(json!({"done": text, "film": self.film()?})) }
             }
@@ -256,23 +359,19 @@ impl App {
         Ok(json!({"film": film, "films": films, "watching": *lock(&self.watching)}))
     }
 
+    /// The guides that come with Workprint, then the user's own skills.
     pub fn list_skills(&self) -> Result<Vec<Skill>> {
-        let mut found = vec![];
-        for entry in fs::read_dir(&self.skills)? {
-            let name = entry?.file_name().to_string_lossy().into_owned();
-            if !plain(&name) { continue }
-            let Ok(text) = fs::read_to_string(self.skills.join(&name).join("SKILL.md")) else { continue };
-            let raw = text.lines().take(10).find_map(|l| l.strip_prefix("description:")).unwrap_or("").trim();
-            let description = serde_json::from_str(raw).unwrap_or_else(|_| raw.to_string());
-            found.push(Skill { name, description, text });
-        }
-        found.sort_by(|a, b| a.name.cmp(&b.name));
+        let read = |name: &str, text: String, own| Skill { name: name.into(), description: about(&text).unwrap_or_default(), text, own };
+        let mut found: Vec<_> = GUIDES.iter().map(|(name, text)| read(name, text.to_string(), false)).collect();
+        let mut names: Vec<_> = fs::read_dir(self.folder.join("skills"))?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| plain(n) && n != "workprint").collect();
+        names.sort();
+        for name in names { if let Ok(text) = fs::read_to_string(self.folder.join("skills").join(&name).join("SKILL.md")) { found.push(read(&name, text, true)); } }
         Ok(found)
     }
 
-    pub fn skill(&self, name: &str) -> Result<String> {
-        ensure!(plain(name), "no skill named {name}");
-        fs::read_to_string(self.skills.join(name).join("SKILL.md")).with_context(|| format!("no skill named {name}"))
+    fn skill(&self, name: &str) -> Result<String> {
+        if name == "workprint" { return Ok(SKILL.into()); }
+        self.list_skills()?.into_iter().find(|s| s.name == name).map(|s| s.text).with_context(|| format!("no skill named {name}"))
     }
 
     async fn look_at_film(&self, times: &[f64]) -> Result<Vec<(String, Vec<u8>)>> {
@@ -312,7 +411,7 @@ impl App {
         }
         self.stop.store(false, Ordering::Relaxed);
         self.changed();
-        tauri::async_runtime::spawn(async move {
+        tokio::spawn(async move {
             let result = self.export_film(film, assets, designs).await;
             *lock(&self.export) = match result {
                 Ok(path) => Export::Done { path },
@@ -326,7 +425,7 @@ impl App {
 
     fn exporting(&self, step: &'static str, progress: f64) {
         let now = Export::Running { step, progress };
-        let _ = self.handle.emit("exporting", &now);
+        (self.tell)("exporting", json!(now));
         *lock(&self.export) = now;
     }
 
@@ -337,7 +436,7 @@ impl App {
         let (mut drawn, mut before) = (vec![], 0.0);
         for o in &film.overlays {
             let duration = o.duration.min(length - o.at);
-            let times: Vec<f64> = (0..(duration * EXPORT_FPS).ceil() as usize).map(|n| n as f64 / EXPORT_FPS).collect();
+            let times: Vec<f64> = (0..(duration * FPS).ceil() as usize).map(|n| n as f64 / FPS).collect();
             let frames = self.renderer.draw(&film, &designs[&o.design], o, &times, &folder.0, |share| {
                 self.exporting("Drawing designs", (before + o.duration * share) / total);
                 !self.stop.load(Ordering::Relaxed)
@@ -365,12 +464,12 @@ fn plain(name: &str) -> bool {
 }
 
 /// A temporary folder that goes away when it is dropped.
-struct Folder(PathBuf);
+pub struct Folder(pub PathBuf);
 impl Folder {
-    fn new() -> Result<Self> {
+    pub fn new() -> Result<Self> {
         let path = std::env::temp_dir().join(new_id("workprint-"));
         fs::create_dir(&path)?;
-        Ok(Self(path))
+        Ok(Self(path.canonicalize()?))
     }
 }
 impl Drop for Folder {
@@ -378,7 +477,7 @@ impl Drop for Folder {
 }
 
 /// Find the media in files and folders. Returns what can be used, and why the rest can't.
-fn gather(paths: &[PathBuf]) -> (Vec<Asset>, Vec<String>) {
+pub fn gather(paths: &[PathBuf]) -> (Vec<Asset>, Vec<String>) {
     fn walk(path: &Path, depth: usize, files: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(path) else { return };
         let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))).collect();

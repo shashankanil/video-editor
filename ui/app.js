@@ -1,5 +1,6 @@
 import { Player } from './player.js'
 import { DesignFrame } from './design.js'
+import { SceneFrame } from './scene.js'
 
 const { invoke } = window.__TAURI__.core
 const { listen } = window.__TAURI__.event
@@ -26,6 +27,7 @@ const ICONS = {
   sound: '<path d="M4 9.5v5h3.5L12 19V5L7.5 9.5zM15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/>', silent: '<path d="M4 9.5v5h3.5L12 19V5L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5"/>',
   full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>', undo: '<path d="M8 5 4 9l4 4M4 9h10a5.5 5.5 0 0 1 0 11h-3"/>', redo: '<path d="m16 5 4 4-4 4M20 9H10a5.5 5.5 0 0 0 0 11h3"/>',
   more: '<circle class="solid" cx="6" cy="12" r="1.6"/><circle class="solid" cx="12" cy="12" r="1.6"/><circle class="solid" cx="18" cy="12" r="1.6"/>',
+  cube: '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
   audio: '<path d="M4 10v4M8 6v12M12 9v6M16 4v16M20 10v4"/>', close: '<path d="m6 6 12 12M18 6 6 18"/>',
 }
 const icon = (name) => { const t = document.createElement('template'); t.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`; return t.content.firstChild }
@@ -36,7 +38,9 @@ const clock = (t, fine) => {
   const s = (t % 60).toFixed(fine ? 1 : 0).padStart(fine ? 4 : 2, '0')
   return t >= 3600 ? `${Math.floor(t / 3600)}:${String(Math.floor(t / 60) % 60).padStart(2, '0')}:${s}` : `${Math.floor(t / 60)}:${s}`
 }
-const still = (asset, t = 0) => `media://localhost/frame/${asset}/${Math.round(t * 1000)}`
+// The version changes when a scene is rendered again, so nothing shows the old video.
+const source = (id) => `media://localhost/file/${id}?v=${asset(id)?.version ?? 0}`
+const still = (id, t = 0) => `media://localhost/frame/${id}/${Math.round(t * 1000)}?v=${asset(id)?.version ?? 0}`
 
 let view = null
 let watching = null // An asset on its own, or null for the film.
@@ -44,7 +48,7 @@ let marks = [0, 0] // The stretch of that asset to add.
 let chosen = null // A clip's or placed design's id.
 let filmTime = 0
 
-const player = new Player([...document.querySelectorAll('#screen video')])
+const player = new Player([...document.querySelectorAll('#screen video')], (id) => source(id))
 const film = () => view.data.films.find((f) => f.id === view.data.film)
 const asset = (id) => view.data.assets.find((a) => a.id === id)
 const design = (id) => view.data.designs.find((d) => d.id === id)
@@ -58,9 +62,9 @@ async function act(name, args = {}) {
 // ---- Small shared pieces
 
 let toastTimer
-function toast(text, { bad = false, button, act: press } = {}) {
+function toast(text, { bad = false, agent = false, button, act: press } = {}) {
   const box = $('toast')
-  box.className = bad ? 'bad' : ''
+  box.className = bad ? 'bad' : agent ? 'agent-did' : ''
   box.replaceChildren(h('span', {}, text), ...(button ? [h('button', { onclick: () => { box.hidden = true; press() } }, button)] : []))
   box.hidden = false
   clearTimeout(toastTimer)
@@ -91,12 +95,12 @@ async function copy(text, button) {
 const copyButton = (text, label = 'Copy') => { const b = h('button', { onclick: () => copy(text, b) }, label); return b }
 
 async function addFiles() {
-  const paths = await window.__TAURI__.dialog.open({ multiple: true, filters: [{ name: 'Video, sound and images', extensions: ['mp4', 'mov', 'm4v', 'mp3', 'm4a', 'wav', 'aif', 'aiff', 'aac', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'] }] })
+  const paths = await window.__TAURI__.dialog.open({ multiple: true, filters: [{ name: 'Video, sound, images and 3D models', extensions: ['mp4', 'mov', 'm4v', 'mp3', 'm4a', 'wav', 'aif', 'aiff', 'aac', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'glb'] }] })
   if (paths?.length) { const found = await act('import_assets', { paths }); if (found) opened(found, document.body.dataset.page === 'watch') }
 }
 function opened({ added, failed }, show) {
   if (failed.length) toast(failed.join('\n'), { bad: true })
-  const first = added.find((a) => a.kind !== 'image')
+  const first = added.find((a) => a.kind === 'video' || a.kind === 'audio')
   if (show && first) watch(first.id)
   else if (added.length) go('assets')
 }
@@ -105,6 +109,7 @@ function go(page) {
   document.body.dataset.page = page
   for (const b of document.querySelectorAll('nav button')) b.toggleAttribute('aria-current', b.dataset.go === page)
   if (page !== 'watch') player.pause()
+  if (page !== 'scenes') closeStage()
   draw()
 }
 
@@ -120,7 +125,6 @@ function watch(id, time = 0, play = true) {
   if (play) player.play()
 }
 const parts = () => watching ? [{ asset: watching, start: 0, end: asset(watching).duration }] : film().clips
-const shapeOf = (f) => f.width > f.height ? 'wide' : f.width < f.height ? 'tall' : 'square'
 
 function layout() {
   const stage = $('stage').getBoundingClientRect()
@@ -151,7 +155,7 @@ function drawOver() {
 function drawWatch() {
   const f = film(), empty = !watching && !f.clips.length
   $('nothing').hidden = !empty
-  $('controls').hidden = $('strip').hidden = empty
+  $('controls').hidden = $('strip').hidden = $('aura').hidden = empty
   if (empty) {
     const some = view.data.assets.some((a) => a.kind === 'video')
     $('nothing').replaceChildren(
@@ -163,7 +167,6 @@ function drawWatch() {
   $('add').hidden = !watching || asset(watching).kind !== 'video'
   $('film-tools').hidden = !!watching
   $('to-prev').hidden = $('to-next').hidden = !!watching
-  $('shape').textContent = { wide: '16:9', tall: '9:16', square: '1:1' }[shapeOf(f)]
   layout()
   drawStrip()
   drawInspector()
@@ -275,6 +278,12 @@ function fieldInputs(d, values, change) {
     if (f.kind === 'image') {
       input = h('select', {}, h('option', { value: '' }, 'Choose an image'), ...view.data.assets.filter((a) => a.kind === 'image').map((a) => h('option', { value: a.id }, a.name)))
       input.value = now
+    } else if (f.kind === 'number') {
+      const [min, max] = [f.min ?? 0, f.max ?? 1], says = h('output', {}, now)
+      input = h('input', { type: 'range', min, max, step: (max - min) / 100, value: now })
+      input.oninput = () => { says.textContent = +(+input.value).toFixed(2) }
+      input.onchange = () => change(f.key, String(+(+input.value).toFixed(3)))
+      return h('label', {}, h('span', {}, f.label, says), input)
     } else input = h('input', { type: f.kind === 'color' ? 'color' : 'text', value: now })
     input.onchange = () => change(f.key, input.value)
     return h('label', {}, f.label, input)
@@ -331,18 +340,18 @@ async function addStretch() {
 let kind = '', query = ''
 function drawAssets() {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-  $('kinds').replaceChildren(...[['', 'All'], ['video', 'Video'], ['audio', 'Sound'], ['image', 'Images']].map(([k, name]) => h('button', { 'aria-pressed': kind === k, onclick: () => { kind = k; drawAssets() } }, name)))
+  $('kinds').replaceChildren(...[['', 'All'], ['video', 'Video'], ['audio', 'Sound'], ['image', 'Images'], ['model', '3D models']].map(([k, name]) => h('button', { 'aria-pressed': kind === k, onclick: () => { kind = k; drawAssets() } }, name)))
   const found = view.data.assets.filter((a) => (!kind || a.kind === kind) && words.every((w) => `${a.name} ${a.note} ${a.tags.join(' ')}`.toLowerCase().includes(w)))
   $('asset-grid').replaceChildren(...found.map((a) => {
     const gone = view.missing.includes(a.id)
-    const picture = a.kind === 'video' ? h('img', { src: still(a.id, Math.min(a.duration / 3, 20)), alt: '', loading: 'lazy' }) : a.kind === 'image' ? h('img.whole', { src: `media://localhost/file/${a.id}`, alt: '', loading: 'lazy' }) : icon('audio')
+    const picture = a.kind === 'video' ? h('img', { src: still(a.id, Math.min(a.duration / 3, 20)), alt: '', loading: 'lazy' }) : a.kind === 'image' ? h('img.whole', { src: source(a.id), alt: '', loading: 'lazy' }) : icon(a.kind === 'model' ? 'cube' : 'audio')
     const more = h('button.icon.more', { 'aria-label': `More for ${a.name}` }, icon('more'))
     more.onclick = () => menu(more, [
       ...(a.kind === 'video' && !gone ? [{ name: 'Add all of it to the film', act: () => act('add_clip', { asset: a.id }) }] : []),
       { name: 'Edit note', act: () => note(a) }, { name: 'Show in Finder', act: () => invoke('reveal', { what: a.id }).catch((e) => toast(e, { bad: true })) }, '-',
       { name: 'Remove from library', act: () => act('remove_asset', { asset: a.id }) }])
     return h(gone ? 'div.card.gone' : 'div.card', {},
-      h('button.open', { disabled: gone || a.kind === 'image', onclick: () => watch(a.id), style: { opacity: 1 } }, h('div.thumb', {}, picture, a.duration ? h('span.length', {}, clock(a.duration)) : null), h('b', { title: a.name }, a.name), h('small', {}, gone ? 'The file has moved or been deleted' : a.note || a.tags.join(', '))), more)
+      h('button.open', { disabled: gone || a.kind === 'image' || a.kind === 'model', onclick: () => watch(a.id), style: { opacity: 1 } }, h('div.thumb', {}, picture, a.duration ? h('span.length', {}, clock(a.duration)) : null), h('b', { title: a.name }, a.name), h('small', {}, gone ? 'The file has moved or been deleted' : a.note || a.tags.join(', '))), more)
   }))
   if (!found.length) $('asset-grid').append(h('div.empty', {}, h('p', {}, view.data.assets.length ? 'Nothing matches.' : 'Add videos, music and images. They stay where they are on your Mac.'), view.data.assets.length ? null : h('button.main', { onclick: addFiles }, 'Add files')))
 }
@@ -381,7 +390,7 @@ function drawDesigns() {
     const card = h('div.card', {}, h('button.open', { onclick: () => { openDesign = x.id; tryValues = {}; drawDesigns() } }, thumb, h('b', {}, x.name), h('small', {}, x.description)))
     return [card, () => live(x, thumb)]
   })
-  const ask = 'Use the make-a-design skill in Workprint to make a new design: '
+  const ask = 'Read the designs guide in Workprint, then make a new design: '
   $('design-grid').replaceChildren(...cards.map((c) => c[0]), h('div.card', {}, h('div.thumb', {}, copyButton(ask, 'Copy prompt')), h('b', {}, 'Need another?'), h('small', {}, 'Paste this to your agent and describe the design you want.')))
   for (const [, start] of cards) start()
 }
@@ -404,34 +413,164 @@ function drawDesign(d) {
 }
 const filmLength = () => film().clips.reduce((sum, c) => sum + c.end - c.start, 0)
 
+// ---- Scenes
+
+const ENGINES = { three: 'three.js', shader: 'Shader', blender: 'Blender', cuda: 'CUDA' }
+const scene = (id) => view.data.scenes.find((s) => s.id === id)
+let openScene = null, stage3d = null, starters = [], engines = null
+/** Whether an engine can be used, and where. */
+function place(engine) {
+  const ready = (about) => about?.engines?.some((e) => e.engine === engine && e.ready)
+  if (ready(engines)) return 'here'
+  return view.machines.find((m) => ready(m.about))?.name ?? null
+}
+const badge = (engine) => h(`span.engine.${engine}`, {}, ENGINES[engine])
+
+async function drawScenes() {
+  if (!engines) [engines, { starters }] = await Promise.all([invoke('engines'), invoke('run', { name: 'list_scenes', args: {} })])
+  if (document.body.dataset.page !== 'scenes') return
+  const s = openScene && scene(openScene)
+  $('scene-grid').hidden = !!s
+  $('scene-detail').hidden = !s
+  if (s) return drawScene(s)
+  closeStage()
+  openScene = null
+  const picture = (s) => s.asset && asset(s.asset) ? h('img', { src: still(s.asset, s.duration / 2), alt: '' }) : h('img', { src: `media://localhost/poster/${s.id}?${s.stale}`, alt: '', onerror: (e) => e.target.remove() })
+  const mine = view.data.scenes.map((s) => {
+    const now = view.rendering[s.id]
+    return h('div.card', {}, h('button.open', { onclick: () => { openScene = s.id; drawScenes() } },
+      h('div.thumb', {}, picture(s), badge(s.engine), h('span.length', {}, clock(s.duration)), now?.state === 'running' ? h('div.busy', {}, h('i', { 'data-scene': s.id, style: { width: `${now.progress * 100}%` } })) : null),
+      h('b', {}, s.name), h('small', {}, now?.state === 'running' ? now.step : now?.state === 'failed' ? 'Rendering failed' : !s.asset ? 'Not rendered yet' : s.stale ? 'Changed since it was rendered' : 'In your library')))
+  })
+  const begin = starters.map((x) => {
+    const where = place(x.engine)
+    return h('div.card', {}, h('button.open', { onclick: async () => {
+      const made = await act('start_scene', { starter: x.id })
+      if (made) { openScene = made.id; drawScenes() }
+    } }, h('div.thumb', {}, h('img', { src: `media://localhost/ui/starters/${x.id}.jpg`, alt: '' }), badge(x.engine)), h('b', {}, x.name), h('small', {}, x.description), where && where !== 'here' ? h('small.where', {}, `Renders on ${where}`) : where ? null : h('small.where', {}, x.engine === 'cuda' ? 'Needs a linked computer with an NVIDIA card' : 'Needs Blender, here or on a linked computer')))
+  })
+  $('scene-grid').replaceChildren(
+    ...(mine.length ? [h('h2', {}, 'Your scenes'), h('div.grid', {}, ...mine)] : []),
+    h('div.head', {}, h('div', {}, h('h2', {}, mine.length ? 'Start another' : 'Start a scene'), h('p', {}, 'Pick one, change its words and colours, and render it to a clip. Or ask your agent for something of its own.')), copyButton('Read the scenes guide in Workprint, then make a scene: ', 'Copy prompt')),
+    h('div.grid', {}, ...begin))
+}
+
+function closeStage() { stage3d?.stop(); stage3d = null }
+/** Plays a web scene in the window. It is drawn once out of sight first, so one that hangs can't take the window with it. */
+function playScene(s, box) {
+  const key = JSON.stringify([s.id, s.code, s.files, s.values, s.duration])
+  if (stage3d?.key === key) { box.replaceChildren(stage3d.element); return }
+  closeStage()
+  let gone = false
+  const mine = stage3d = { key, element: h('div.live', {}, h('p.wait', {}, 'Drawing')), stop: () => { gone = true; mine.frame?.remove() } }
+  box.replaceChildren(mine.element)
+  const fail = (error) => { if (!gone) mine.element.replaceChildren(h('pre.wrong', {}, String(error))) }
+  invoke('run', { name: 'preview_scene', args: { scene: s.id, times: [s.duration / 2] } }).then(async () => {
+    if (gone) return
+    if (s.engine !== 'three' && s.engine !== 'shader') return mine.element.replaceChildren(h('img', { src: `media://localhost/poster/${s.id}?${Date.now()}`, alt: '' }))
+    mine.frame = new SceneFrame()
+    mine.element.append(mine.frame.element)
+    await mine.frame.start({ scene: s, files: Object.fromEntries(Object.entries(s.files).map(([k, id]) => [k, asset(id)])), width: 1280, height: 720 })
+    mine.element.querySelector('.wait')?.remove()
+    const from = performance.now()
+    while (!gone) {
+      if (document.body.dataset.page !== 'scenes') { await new Promise((r) => setTimeout(r, 200)); continue }
+      await mine.frame.seek(((performance.now() - from) / 1000) % s.duration)
+      await new Promise(requestAnimationFrame)
+    }
+  }).catch(fail)
+}
+
+function drawScene(s) {
+  const now = view.rendering[s.id], running = now?.state === 'running', video = s.asset && asset(s.asset), where = place(s.engine), box = $('scene-detail')
+  // Don't disturb somebody who is typing or dragging.
+  if (box.dataset.of === s.id && box.contains(document.activeElement) && document.activeElement.matches('input, select')) return
+  box.dataset.of = s.id
+  const change = (more) => act('update_scene', { scene: s.id, ...more })
+  const name = h('input', { value: s.name, 'aria-label': 'Name' }); name.onchange = () => change({ name: name.value })
+  const length = h('input', { type: 'number', min: 0.5, step: 0.5, value: s.duration }); length.onchange = () => change({ duration: +length.value })
+  const files = Object.entries(s.files).map(([key, id]) => {
+    const pick = h('select', {}, ...view.data.assets.filter((a) => a.kind === (asset(id)?.kind === 'model' ? 'model' : a.kind) && a.kind !== 'audio' && a.id !== s.asset).map((a) => h('option', { value: a.id }, a.name)))
+    pick.value = id
+    pick.onchange = () => { pick.blur(); change({ files: { [key]: pick.value } }) }
+    return h('label', {}, key[0].toUpperCase() + key.slice(1), pick)
+  })
+  const screen = h('div.thumb.big')
+  const add = async () => { if (await act('add_clip', { asset: s.asset }) !== null) toast('Added to the end of the film', { button: 'Watch', act: () => watch(null, 0, false) }) }
+  box.replaceChildren(h('div', {}, screen, h('details', {}, h('summary', {}, 'Code'), h('pre', {}, s.code))), h('div.form', {},
+    h('header', {}, badge(s.engine), h('button', { onclick: () => { openScene = null; drawScenes() } }, 'All scenes')),
+    name, ...files,
+    ...fieldInputs(s, s.values, (key, value) => { document.activeElement?.blur(); change({ values: { [key]: value } }) }),
+    h('label', {}, 'Seconds', length),
+    running ? h('div.progress', {}, h('i', { 'data-scene': s.id, style: { width: `${now.progress * 100}%` } }), h('span', { 'data-step': s.id }, now.step)) : null,
+    now?.state === 'failed' ? h('pre.wrong', {}, now.reason) : null,
+    running ? h('button', { onclick: () => act('cancel_scene', { scene: s.id }) }, 'Stop')
+      : h(video && !s.stale ? 'button' : 'button.main', { disabled: !where, onclick: () => act('render_scene', { scene: s.id }) }, video ? 'Render again' : 'Render'),
+    where && where !== 'here' ? h('p', {}, `Renders on ${where}.`) : where ? null : h('p', {}, `${ENGINES[s.engine]} isn't available. `, h('button.link', { onclick: () => go('agents') }, 'Link a computer')),
+    video ? h(s.stale ? 'button' : 'button.main', { onclick: add }, 'Add to film') : null,
+    h('button.quiet', { onclick: async () => { if (await act('delete_scene', { scene: s.id }) !== null) { openScene = null; drawScenes() } } }, 'Delete scene')))
+  if (where) playScene(s, screen)
+  else screen.replaceChildren(h('p.wait', {}, `Can't be drawn without ${ENGINES[s.engine]}`))
+}
+
 // ---- Agents
 
-let link, app = 'Claude Code', skill = null
-async function drawAgents() {
-  link ??= await invoke('connection')
-  const { url, token } = link, bearer = `Bearer ${token}`
-  const ways = {
-    'Claude Code': [`claude mcp add --scope user --transport http workprint ${url} --header "Authorization: ${bearer}"`, 'Run this once in Terminal. New Claude Code sessions will have Workprint.'],
-    Codex: [`[mcp_servers.workprint]\nurl = "${url}"\nhttp_headers = { Authorization = "${bearer}" }`, 'Add this to ~/.codex/config.toml, then start Codex again.'],
-    Cursor: [JSON.stringify({ mcpServers: { workprint: { url, headers: { Authorization: bearer } } } }, null, 2), 'Add this to ~/.cursor/mcp.json.'],
-    Other: [`URL: ${url}\nHeader: Authorization: ${bearer}`, 'For any app that supports MCP over HTTP on this Mac.'],
+let known = null, skill = null, linking = null
+const setups = {}
+async function syncAgents(change = {}) {
+  try { known = await invoke('agents', change) } catch (error) { toast(String(error), { bad: true }); return }
+  const fresh = known.filter((a) => a.new).map((a) => a.name)
+  if (fresh.length && !change.id) toast(`Added Workprint to ${fresh.length > 3 ? `${fresh.slice(0, 2).join(', ')} and ${fresh.length - 2} more agents` : fresh.join(' and ')}`, { button: 'See agents', act: () => go('agents') })
+  if (document.body.dataset.page === 'agents') drawAgents()
+}
+
+function machineCard(m) {
+  const row = (e) => {
+    const key = `${m.id}/${e.engine}`, now = setups[key]
+    return h('div.need', {}, h(e.ready ? 'i.lamp.on' : 'i.lamp'), h('span', {}, ENGINES[e.engine]),
+      now ? h('small', {}, `${now.step ?? 'Starting'} ${Math.round((now.progress ?? 0) * 100)}%`)
+        : e.ready ? h('small', {}, 'Ready') : e.can_set_up ? h('button', { onclick: async () => {
+          setups[key] = {}; drawAgents()
+          try { await invoke('set_up', { id: m.id, engine: e.engine }) } catch (error) { toast(String(error), { bad: true }) }
+          delete setups[key]; drawAgents()
+        } }, `Set up (${e.download_mb} MB)`) : h('small', {}, e.reason))
   }
+  return h('div.box', {}, h('div.top', {}, h('div', {}, h('b', {}, m.name), h('small', {}, m.about?.card ?? 'No NVIDIA card')), h('button.quiet', { onclick: () => invoke('unlink', { id: m.id }) }, 'Unlink')), ...(m.about?.engines ?? []).map(row))
+}
+
+async function drawAgents() {
   const skills = await invoke('skills').catch(() => [])
-  if (document.body.dataset.page !== 'agents') return
-  const hide = (text) => text.replaceAll(token, '••••••••')
+  if (document.body.dataset.page !== 'agents' || $('agents').contains(document.activeElement) && document.activeElement.matches('input')) return
   const open = skills.find((s) => s.name === skill)
+  const online = (name) => view.agents.some((a) => a.toLowerCase().startsWith(name.toLowerCase()))
+  const rows = (known ?? []).map((a) => {
+    const set = h('input', { type: 'checkbox', role: 'switch', checked: a.on, 'aria-label': `Use Workprint in ${a.name}` })
+    set.onchange = () => { set.blur(); syncAgents({ id: a.id, on: set.checked }) }
+    return h('div.box.top', {}, h('div', {}, h('b', {}, a.name), h(a.trouble ? 'small.wrong' : 'small', {}, a.trouble ?? (!a.on ? 'Off' : online(a.name) ? 'Connected' : 'Ready. New sessions have Workprint'))), a.on && online(a.name) ? h('i.lamp.on') : null, set)
+  })
+  const target = h('input', { placeholder: 'me@computer', 'aria-label': 'SSH address', disabled: !!linking })
+  const add = async () => {
+    const ssh = target.value.trim()
+    if (!ssh) return target.focus()
+    linking = ssh; target.blur(); drawAgents()
+    try { await invoke('link', { ssh }) } catch (error) { toast(String(error), { bad: true }) }
+    linking = null; drawAgents()
+  }
+  target.onkeydown = (e) => { if (e.key === 'Enter') add() }
+  const others = view.agents.filter((a) => !(known ?? []).some((k) => a.toLowerCase().startsWith(k.name.toLowerCase())))
   $('agents').replaceChildren(
     h('div', {},
-      h('section', {}, h('h2', {}, 'Connect an agent'), h('p', {}, 'Your agent works in its own app and edits the film here while you watch. Keep Workprint open. You can undo anything it does.'),
-        h('div.chips', {}, ...Object.keys(ways).map((name) => h('button', { 'aria-pressed': app === name, onclick: () => { app = name; drawAgents() } }, name))),
-        h('pre', {}, hide(ways[app][0])), h('div', {}, copyButton(ways[app][0])), h('p', {}, `${ways[app][1]} The copied text includes a private key, so don't share it.`)),
-      h('section', {}, h('h2', {}, 'Connected'), ...(view.agents.length ? view.agents.map((a) => h('div.agent', {}, a)) : [h('p', {}, 'No agent has connected since you opened Workprint.')])),
-      h('section', {}, h('h2', {}, 'Try asking'), ...['Make a 30 second film from the clips in my Movies folder.', 'Cut everything where nothing happens.', 'Add a name tag when someone appears, then export it.'].map((t) => h('div.row', { style: { alignItems: 'center' } }, h('p', {}, t), h('div', { style: { flex: 'none' } }, copyButton(t)))))),
-    h('div', {}, open
-      ? h('section', {}, h('div', {}, h('button', { onclick: () => { skill = null; drawAgents() } }, 'All skills')), h('pre', {}, open.text))
-      : h('section', {}, h('h2', {}, 'Skills'), h('p', {}, 'Guides your agent reads before it starts. Ask it to save a new one when it learns how you like things done.'),
-        h('div', {}, ...skills.map((s) => h('button.skill', { onclick: () => { skill = s.name; drawAgents() } }, h('b', {}, s.name), h('span', {}, s.description)))),
-        h('div', {}, h('button', { onclick: () => invoke('reveal', { what: 'skills' }) }, 'Show in Finder')))))
+      h('section', {}, h('h2', {}, 'Your agents'), h('p', {}, 'Workprint adds itself to the agents on this Mac. They work in their own app and edit the film here while you watch. You can undo anything they do.'),
+        h('div.list', {}, ...rows, ...others.map((a) => h('div.box.top', {}, h('div', {}, h('b', {}, a), h('small', {}, 'Connected')), h('i.lamp.on')))),
+        known && !known.length ? h('p', {}, 'No agents found on this Mac.') : null),
+      h('section', {}, h('h2', {}, 'Try asking'), ...['Make a 30 second film from the clips in my Movies folder.', 'Put my footage on a floating 3D screen with a neon title.', 'Cut everything where nothing happens, then export it.'].map((t) => h('div.ask', {}, h('p', {}, t), copyButton(t))))),
+    h('div', {}, ...(open
+      ? [h('section', {}, h('div', {}, h('button', { onclick: () => { skill = null; drawAgents() } }, 'Back')), h('pre', {}, open.text))]
+      : [h('section', {}, h('h2', {}, 'Other computers'), h('p', {}, 'Link a Linux computer to render Blender and CUDA scenes on it. It needs Workprint installed, and your SSH key.'),
+          ...view.machines.map(machineCard),
+          h('div.ask', {}, target, h('button', { disabled: !!linking, onclick: add }, linking ? 'Linking' : 'Link'))),
+        h('section', {}, h('h2', {}, 'Skills'), h('p', {}, 'Guides your agents read before they start. Ask one to save a new skill when it learns how you like things done.'),
+          h('div', {}, ...skills.map((s) => h('button.skill', { onclick: () => { skill = s.name; drawAgents() } }, h('b', {}, s.name), h('span', {}, s.description)))))])))
 }
 
 // ---- Everything
@@ -447,6 +586,7 @@ function draw() {
   if (page === 'watch') drawWatch()
   if (page === 'assets') drawAssets()
   if (page === 'designs') drawDesigns()
+  if (page === 'scenes') drawScenes()
   if (page === 'agents') drawAgents()
 }
 
@@ -454,6 +594,7 @@ function drawExport(now) {
   const b = $('export'), running = now.state === 'running'
   b.disabled = !film().clips.length
   b.textContent = running ? 'Cancel export' : 'Export'
+  b.classList.toggle('busy', running)
   b.title = running ? now.step : ''
   b.style.setProperty('--done', running ? now.progress : 0)
 }
@@ -492,7 +633,6 @@ $('redo').onclick = () => act('redo')
 $('import').onclick = addFiles
 $('find').oninput = (e) => { query = e.target.value; drawAssets() }
 $('export').onclick = () => act(view.export.state === 'running' ? 'cancel_export' : 'export')
-$('shape').onclick = () => menu($('shape'), [['wide', 'Wide 16:9'], ['tall', 'Tall 9:16'], ['square', 'Square 1:1']].map(([shape, name]) => ({ name, on: shapeOf(film()) === shape, act: () => act('set_shape', { shape }) })))
 $('film-name').onclick = () => {
   if (watching && document.body.dataset.page === 'watch') return watch(null, 0, false)
   const name = h('input', { value: film().name, 'aria-label': 'Film name' })
@@ -500,7 +640,7 @@ $('film-name').onclick = () => {
   menu($('film-name'), [name, '-', ...view.data.films.map((f) => ({ name: f.name, on: f.id === view.data.film, act: () => { player.time = 0; act('open_film', { film: f.id }) } })), '-',
     { name: 'New film', act: () => { player.time = 0; act('new_film', { name: 'Untitled' }) } }, ...(view.data.films.length > 1 ? [{ name: 'Delete this film', act: () => act('delete_film', { film: view.data.film }) }] : [])])
 }
-for (const b of document.querySelectorAll('nav button')) b.onclick = () => { openDesign = null; go(b.dataset.go) }
+for (const b of document.querySelectorAll('nav button')) b.onclick = () => { openDesign = openScene = null; go(b.dataset.go) }
 
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { if (!$('menu').hidden) $('menu').hidden = true; else if (document.body.classList.contains('full')) full(false); else if (chosen) choose(null); return }
@@ -518,7 +658,7 @@ addEventListener('keydown', (e) => {
   if (act2) { e.preventDefault(); act2() }
 })
 
-player.addEventListener('state', () => { setIcon('play', player.playing ? 'pause' : 'play'); $('play').setAttribute('aria-label', player.playing ? 'Pause' : 'Play') })
+player.addEventListener('state', () => { setIcon('play', player.playing ? 'pause' : 'play'); $('play').setAttribute('aria-label', player.playing ? 'Pause' : 'Play'); document.body.classList.toggle('playing', player.playing) })
 player.addEventListener('trouble', () => toast("macOS can't play this file", { bad: true }))
 let shown
 player.addEventListener('time', () => {
@@ -529,6 +669,12 @@ player.addEventListener('time', () => {
   const text = `${clock(player.time, true)}/${clock(total(), true)}`
   if (text !== shown) { shown = text; const [a, b] = text.split('/'); $('clock').replaceChildren(h('b', {}, a), ` / ${b}`) }
 })
+// The picture's own light, spilling out around it.
+const aura = $('aura').getContext('2d', { alpha: false })
+setInterval(() => {
+  if (document.hidden || document.body.dataset.page !== 'watch' || document.body.classList.contains('full')) return
+  if (player.parts.length && player.now.readyState > 1) { aura.globalAlpha = .35; aura.drawImage(player.now, 0, 0, 32, 18) }
+}, 120)
 // Tell agents what the user is looking at.
 setInterval(() => view && invoke('watching', { now: { showing: document.body.dataset.page === 'watch' ? watching ? { asset: watching, name: asset(watching).name } : 'the film' : document.body.dataset.page, time: +player.time.toFixed(2), playing: player.playing, selected: chosen } }), 1000)
 
@@ -536,7 +682,16 @@ new ResizeObserver(() => { if (view) { if (document.body.dataset.page === 'watch
 
 await listen('changed', (e) => update(e.payload))
 await listen('exporting', (e) => { if (view) { view.export = e.payload; drawExport(e.payload) } })
-await listen('did', ({ payload: { who, text } }) => { if (who) toast(`${who}: ${text}`, /^(Undid|Redid|Added .* library|Saved)/.test(text) ? {} : { button: 'Undo', act: () => act('undo') }) })
+await listen('did', ({ payload: { who, text } }) => { if (who || text.startsWith('Rendered')) toast(who ? `${who}: ${text}` : text, /^(Undid|Redid|Rendered|Added .* library|Saved)/.test(text) ? { agent: true } : { agent: true, button: 'Undo', act: () => act('undo') }) })
+await listen('rendering', ({ payload: { scene: id, now } }) => {
+  if (!view) return
+  const before = view.rendering[id]?.state
+  view.rendering[id] = now
+  if (now.state !== 'running' || before !== 'running') { if (document.body.dataset.page === 'scenes') drawScenes(); return }
+  for (const bar of document.querySelectorAll(`[data-scene="${id}"]`)) bar.style.width = `${now.progress * 100}%`
+  for (const step of document.querySelectorAll(`[data-step="${id}"]`)) step.textContent = now.step
+})
+await listen('setup', ({ payload: { machine, engine, now } }) => { if (now?.state === 'running') { setups[`${machine}/${engine}`] = now; if (document.body.dataset.page === 'agents') drawAgents() } })
 await listen('play', ({ payload: p }) => { watch(p.asset ?? null, p.time ?? 0, false); if (p.time != null) player.seek(p.time); if (!p.paused) player.play() })
 await listen('opened', (e) => opened(e.payload, !e.payload.dropped || document.body.dataset.page === 'watch'))
 await listen('trouble', (e) => toast(e.payload, { bad: true }))
@@ -544,3 +699,4 @@ await listen('tauri://drag-enter', () => document.body.classList.add('dropping')
 for (const name of ['tauri://drag-leave', 'tauri://drag-drop']) await listen(name, () => document.body.classList.remove('dropping'))
 update(await invoke('view'))
 go('watch')
+syncAgents()

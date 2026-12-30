@@ -1,3 +1,5 @@
 fn main() {
-    tauri_build::build()
+    println!("cargo:rerun-if-changed=../ui");
+    #[cfg(feature = "desktop")]
+    tauri_build::build();
 }

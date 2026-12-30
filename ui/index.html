@@ -6,11 +6,15 @@
 <script type="module" src="app.js"></script>
 <body data-page="watch">
 <header data-tauri-drag-region>
-  <button id="film-name" class="quiet" aria-haspopup="menu"></button>
+  <div class="left">
+    <svg id="mark" viewBox="0 0 64 44" aria-hidden="true"><path d="M5 6 17 38 31 16 45 38 59 5"/><path class="core" d="M5 6 17 38 31 16 45 38 59 5"/></svg>
+    <button id="film-name" class="quiet" aria-haspopup="menu"></button>
+  </div>
   <nav aria-label="Pages">
     <button data-go="watch">Watch</button>
     <button data-go="assets">Assets</button>
     <button data-go="designs">Designs</button>
+    <button data-go="scenes">Scenes</button>
     <button data-go="agents">Agents<i id="agent-dot" hidden></i></button>
   </nav>
   <div class="right">
@@ -21,6 +25,7 @@
 </header>
 
 <main id="watch">
+  <canvas id="aura" width="32" height="18" aria-hidden="true"></canvas>
   <section id="stage" aria-label="Player">
     <div id="screen"><video playsinline></video><video playsinline></video><div id="over"></div></div>
     <div id="nothing"></div>
@@ -39,7 +44,6 @@
       <span id="film-tools">
         <button id="split" class="icon" title="Split here (S)" aria-label="Split here"></button>
         <button id="delete" class="icon" title="Remove selected (Delete)" aria-label="Remove selected"></button>
-        <button id="shape" class="quiet" title="Film shape" aria-haspopup="menu"></button>
       </span>
       <button id="add" class="main" hidden>Add to film</button>
       <button id="mute" class="icon" title="Mute (M)" aria-label="Mute"></button>
@@ -60,6 +64,8 @@
 </main>
 
 <main id="designs"><div id="design-grid" class="grid"></div><div id="design-detail" hidden></div></main>
+
+<main id="scenes"><div id="scene-grid"></div><div id="scene-detail" hidden></div></main>
 
 <main id="agents"></main>
 

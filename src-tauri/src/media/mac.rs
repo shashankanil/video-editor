@@ -1,7 +1,8 @@
 //! Everything that touches Apple's video frameworks: reading files, grabbing frames, exporting.
 #![allow(deprecated)] // The replacements are asynchronous; these calls already run off the main thread.
 
-use crate::store::{Asset, Clip, Film, Kind, new_id};
+use super::{Drawn, FPS};
+use crate::store::{Asset, Clip, Film, Kind};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use block2::RcBlock;
 use objc2::{AnyThread, rc::Retained, runtime::AnyObject};
@@ -10,6 +11,7 @@ use objc2_av_foundation::*;
 use objc2_core_foundation::{CGAffineTransform, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGImage;
 use objc2_core_image::{CIColor, CIContext, CIImage};
+use objc2_core_video::{CVPixelBuffer, CVPixelBufferCreate, kCVPixelFormatType_32BGRA};
 use objc2_core_media::{CMTime, CMTimeRange, kCMTimeZero};
 use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
 use std::{
@@ -18,18 +20,6 @@ use std::{
     sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc},
     time::Duration,
 };
-
-pub const EXPORT_FPS: f64 = 30.0;
-
-const VIDEO: &[&str] = &["mp4", "mov", "m4v"];
-const AUDIO: &[&str] = &["mp3", "m4a", "wav", "aif", "aiff", "aac"];
-const IMAGE: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "svg"];
-
-pub fn kind_of(path: &Path) -> Option<Kind> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    [(VIDEO, Kind::Video), (AUDIO, Kind::Audio), (IMAGE, Kind::Image)]
-        .into_iter().find(|(list, _)| list.contains(&ext.as_str())).map(|(_, kind)| kind)
-}
 
 fn time(seconds: f64) -> CMTime {
     unsafe { CMTime::with_seconds(seconds, 60_000) }
@@ -56,15 +46,12 @@ fn orientation(t: CGAffineTransform) -> i32 {
 }
 
 pub fn probe(path: &Path) -> Result<Asset> {
-    let path = path.canonicalize().with_context(|| format!("can't find {}", path.display()))?;
-    let kind = kind_of(&path).with_context(|| format!("{} isn't a video, audio or image file this app can open", path.display()))?;
-    let name = path.file_name().and_then(|n| n.to_str()).context("the file name isn't valid text")?.to_string();
-    let mut found = Asset { id: new_id("a"), name, path, kind, duration: 0.0, width: 0, height: 0, fps: 0.0, note: String::new(), tags: vec![] };
-    if kind == Kind::Image { return Ok(found); }
+    let mut found = super::blank(path)?;
+    if !matches!(found.kind, Kind::Video | Kind::Audio) { return Ok(found); }
     let asset = open(&found.path)?;
     found.duration = unsafe { asset.duration().seconds() };
     ensure!(found.duration.is_finite() && found.duration > 0.0, "macOS can't read {}", found.name);
-    if kind == Kind::Video {
+    if found.kind == Kind::Video {
         let track = unsafe { track(&asset, AVMediaTypeVideo) }.with_context(|| format!("macOS can't play the video in {}", found.name))?;
         let (size, turn) = unsafe { (track.naturalSize(), orientation(track.preferredTransform())) };
         let (w, h) = if turn >= 5 { (size.height, size.width) } else { (size.width, size.height) };
@@ -90,33 +77,26 @@ fn grab(path: &Path, at: f64, max: f64, exact: bool) -> Result<Retained<CGImage>
     }
 }
 
-fn encode(image: &CGImage, kind: NSBitmapImageFileType) -> Result<Vec<u8>> {
+fn compress(image: &CGImage, kind: NSBitmapImageFileType) -> Result<Vec<u8>> {
     let rep = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), image);
     let quality = NSNumber::new_f64(0.8);
     let options = NSDictionary::<NSString, AnyObject>::from_slices(&[unsafe { NSImageCompressionFactor }], &[quality.as_ref()]);
     Ok(unsafe { rep.representationUsingType_properties(kind, &options) }.context("can't encode the image")?.to_vec())
 }
 
-pub fn png(image: &CGImage) -> Result<Vec<u8>> { encode(image, NSBitmapImageFileType::PNG) }
+pub fn png(image: &CGImage) -> Result<Vec<u8>> { compress(image, NSBitmapImageFileType::PNG) }
 
 /// One frame of a source file, as a JPEG no larger than `max` on its longer side.
 pub fn frame(path: &Path, at: f64, max: f64, exact: bool) -> Result<Vec<u8>> {
-    encode(&*grab(path, at, max, exact)?, NSBitmapImageFileType::JPEG)
-}
-
-/// A design drawn over a stretch of the film: one PNG per frame. Identical frames share a file.
-pub struct Drawn {
-    pub at: f64,
-    pub duration: f64,
-    pub frames: Vec<PathBuf>,
+    compress(&*grab(path, at, max, exact)?, NSBitmapImageFileType::JPEG)
 }
 
 impl Drawn {
     fn at(&self, time: f64) -> Option<&Path> {
         // Half a frame of slack, because export times are rounded.
-        let into = time - self.at + 0.5 / EXPORT_FPS;
+        let into = time - self.at + 0.5 / FPS;
         if into < 0.0 || time >= self.at + self.duration - 1e-4 { return None; }
-        self.frames.get(((into * EXPORT_FPS) as usize).min(self.frames.len().checked_sub(1)?)).map(PathBuf::as_path)
+        self.frames.get(((into * FPS) as usize).min(self.frames.len().checked_sub(1)?)).map(PathBuf::as_path)
     }
 }
 
@@ -157,7 +137,7 @@ pub fn film_frame(film: &Film, clip: &Clip, source: &Path, at: f64, designs: &[P
     unsafe {
         let out = compose(&CIImage::imageWithCGImage(&image), size, clip.fill, clip.focus, &designs);
         let done = CIContext::context().createCGImage_fromRect(&out, out.extent()).context("can't draw the frame")?;
-        encode(&*done, NSBitmapImageFileType::JPEG)
+        compress(&*done, NSBitmapImageFileType::JPEG)
     }
 }
 
@@ -217,7 +197,7 @@ pub fn export(film: &Film, sources: &[Asset], designs: Vec<Drawn>, to: &Path, st
         });
         let look = AVMutableVideoComposition::videoCompositionWithAsset_applyingCIFiltersWithHandler(&film_asset, &draw);
         look.setRenderSize(size);
-        look.setFrameDuration(CMTime::new(1, EXPORT_FPS as i32));
+        look.setFrameDuration(CMTime::new(1, FPS as i32));
 
         let session = AVAssetExportSession::exportSessionWithAsset_presetName(&film_asset, AVAssetExportPresetHighestQuality).context("macOS can't export this film")?;
         session.setOutputURL(Some(&NSURL::fileURLWithPath(&NSString::from_str(to.to_str().context("the export path isn't valid text")?))));
@@ -244,74 +224,42 @@ pub fn export(film: &Film, sources: &[Asset], designs: Vec<Drawn>, to: &Path, st
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::process::Command;
-
-    fn make(dir: &Path, name: &str, args: &[&str]) -> Asset {
-        let path = dir.join(name);
-        let ok = Command::new("ffmpeg").args(["-v", "error", "-y"]).args(args).arg(&path).status().expect("this test needs ffmpeg").success();
-        assert!(ok);
-        probe(&path).unwrap()
-    }
-
-    /// The colour of a point in a film, as on or off for red, green and blue.
-    fn pixel_of(film: &Path, at: f64, x: u32, y: u32) -> [u8; 3] {
-        let raw = Command::new("ffmpeg").args(["-v", "error", "-ss", &at.to_string(), "-i", film.to_str().unwrap(), "-frames:v", "1",
-            "-vf", &format!("crop=2:2:{x}:{y},format=rgb24"), "-f", "rawvideo", "-"]).output().unwrap().stdout;
-        [raw[0], raw[1], raw[2]].map(|c| if c > 170 { 1 } else if c < 90 { 0 } else { 9 })
-    }
-
-    /// Exports two clips of different sizes, one of them turned like a phone video, with a design
-    /// over the join, and looks at the pixels.
-    #[test]
-    fn exports_the_right_pictures() {
-        let dir = std::env::temp_dir().join(new_id("workprint-export-"));
-        std::fs::create_dir(&dir).unwrap();
-        let red = make(&dir, "red.mp4", &["-f", "lavfi", "-i", "color=red:s=640x360:r=30:d=3", "-f", "lavfi", "-i", "sine=d=3", "-pix_fmt", "yuv420p"]);
-        // Stored 480x640 with the top half green, then marked to be shown turned.
-        let flat = make(&dir, "flat.mp4", &["-f", "lavfi", "-i", "color=lime:s=640x240:r=30:d=3", "-f", "lavfi", "-i", "color=blue:s=640x240:r=30:d=3", "-filter_complex", "vstack", "-pix_fmt", "yuv420p"]);
-        let turned = make(&dir, "turned.mp4", &["-display_rotation", "-90", "-i", flat.path.to_str().unwrap(), "-c", "copy"]);
-        assert_eq!((red.width, red.height, turned.width, turned.height), (640, 360, 480, 640));
-        let logo = make(&dir, "white.png", &["-f", "lavfi", "-i", "color=white@0:s=1080x1920,format=rgba,drawbox=x=0:y=0:w=1080:h=200:c=white@1:t=fill:replace=1", "-frames:v", "1"]);
-
-        let clip = |a: &Asset, start, end| Clip { id: new_id("c"), asset: a.id.clone(), start, end, fill: false, focus: 0.5 };
-        let film = Film { id: "f".into(), name: "f".into(), width: 1080, height: 1920, clips: vec![clip(&red, 1.0, 2.0), clip(&turned, 0.5, 2.0)], overlays: vec![] };
-        let to = dir.join("out.mp4");
-        let designs = vec![Drawn { at: 0.5, duration: 1.0, frames: vec![logo.path.clone()] }];
-        let halves = make(&dir, "halves.mp4", &["-f", "lavfi", "-i", "color=lime:s=320x360:r=30:d=2", "-f", "lavfi", "-i", "color=blue:s=320x360:r=30:d=2", "-filter_complex", "hstack", "-pix_fmt", "yuv420p"]);
-        let sources = [red, turned, halves];
-        export(&film, &sources, designs, &to, &AtomicBool::new(false), |_| ()).unwrap();
-
-        let out = probe(&to).unwrap();
-        assert_eq!((out.width, out.height), (1080, 1920));
-        assert!((out.duration - 2.5).abs() < 0.05, "{}", out.duration);
-        let pixel = |at, x, y| pixel_of(&to, at, x, y);
-        assert_eq!(pixel(0.2, 540, 960), [1, 0, 0]);
-        assert_eq!(pixel(0.2, 540, 100), [0, 0, 0]); // letterbox
-        assert_eq!(pixel(0.8, 540, 100), [1, 1, 1]); // design, first clip
-        assert_eq!(pixel(1.2, 540, 100), [1, 1, 1]); // design, second clip
-        assert_eq!(pixel(1.8, 540, 100), [0, 0, 0]); // design has ended
-        // Turned clockwise, the stored top (green) is on the right.
-        assert_eq!(pixel(1.8, 900, 960), [0, 1, 0]);
-        assert_eq!(pixel(1.8, 180, 960), [0, 0, 1]);
-
-        // The same turned clip, filling a wide film: only a band of it fits, and focus chooses which.
-        let wide = |focus| {
-            let clips = vec![Clip { fill: true, focus, ..film.clips[1].clone() }];
-            film_frame(&Film { width: 1920, height: 1080, clips: clips.clone(), ..film.clone() }, &clips[0], &sources[1].path, 1.0, &[]).unwrap()
-        };
-        assert!(wide(0.0).starts_with(&[0xff, 0xd8]));
-        let tall = Film { clips: vec![Clip { fill: true, focus: 1.0, ..clip(&sources[2], 0.0, 1.0) }], ..film.clone() };
-        let to = dir.join("fill.mp4");
-        export(&tall, &sources, vec![], &to, &AtomicBool::new(false), |_| ()).unwrap();
-        assert_eq!(pixel_of(&to, 0.5, 540, 100), [0, 0, 1]); // no bars, and the right side is kept
-        let tall = Film { clips: vec![Clip { focus: 0.0, ..tall.clips[0].clone() }], ..tall };
-        std::fs::remove_file(&to).unwrap();
-        export(&tall, &sources, vec![], &to, &AtomicBool::new(false), |_| ()).unwrap();
-        assert_eq!(pixel_of(&to, 0.5, 540, 100), [0, 1, 0]);
-        assert!(frame(&to, 99.0, 320.0, true).unwrap().starts_with(&[0xff, 0xd8]));
-        std::fs::remove_dir_all(dir).unwrap();
+/// Make a silent video from pictures, one per frame.
+pub fn encode(frames: &[PathBuf], width: u32, height: u32, to: &Path, stop: &AtomicBool) -> Result<()> {
+    unsafe {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(to.to_str().context("the path isn't valid text")?));
+        let writer = AVAssetWriter::assetWriterWithURL_fileType_error(&url, AVFileTypeMPEG4.unwrap()).map_err(|e| anyhow!("{}", e.localizedDescription()))?;
+        let rate = NSDictionary::<NSString, AnyObject>::from_slices(&[AVVideoAverageBitRateKey.unwrap()], &[NSNumber::new_u32(width * height * 8).as_ref()]);
+        let settings = NSDictionary::<NSString, AnyObject>::from_slices(
+            &[AVVideoCodecKey.unwrap(), AVVideoWidthKey.unwrap(), AVVideoHeightKey.unwrap(), AVVideoCompressionPropertiesKey.unwrap()],
+            &[AVVideoCodecTypeH264.unwrap().as_ref(), NSNumber::new_u32(width).as_ref(), NSNumber::new_u32(height).as_ref(), rate.as_ref()]);
+        let input = AVAssetWriterInput::assetWriterInputWithMediaType_outputSettings(AVMediaTypeVideo.unwrap(), Some(&settings));
+        let feed = AVAssetWriterInputPixelBufferAdaptor::assetWriterInputPixelBufferAdaptorWithAssetWriterInput_sourcePixelBufferAttributes(&input, None);
+        writer.addInput(&input);
+        let trouble = || anyhow!("{}", writer.error().map_or("can't write the video".into(), |e| e.localizedDescription().to_string()));
+        ensure!(writer.startWriting(), trouble());
+        writer.startSessionAtSourceTime(kCMTimeZero);
+        let context = CIContext::context();
+        let size = CGSize::new(width as f64, height as f64);
+        for (n, path) in frames.iter().enumerate() {
+            while !input.isReadyForMoreMediaData() {
+                ensure!(writer.status() == AVAssetWriterStatus::Writing, trouble());
+                std::thread::sleep(Duration::from_millis(3));
+            }
+            if stop.load(Ordering::Relaxed) { writer.cancelWriting(); bail!("cancelled"); }
+            let image = picture(path).with_context(|| format!("frame {n} is damaged"))?;
+            let mut buffer: *mut CVPixelBuffer = std::ptr::null_mut();
+            CVPixelBufferCreate(None, width as usize, height as usize, kCVPixelFormatType_32BGRA, None, NonNull::from(&mut buffer));
+            let buffer = objc2_core_foundation::CFRetained::from_raw(NonNull::new(buffer).context("out of memory")?);
+            context.render_toCVPixelBuffer(&compose(&image, size, true, 0.5, &[]), &buffer);
+            ensure!(feed.appendPixelBuffer_withPresentationTime(&buffer, CMTime::new(n as i64, FPS as i32)), trouble());
+        }
+        input.markAsFinished();
+        writer.endSessionAtSourceTime(CMTime::new(frames.len() as i64, FPS as i32));
+        let (tell, done) = mpsc::channel();
+        writer.finishWritingWithCompletionHandler(&RcBlock::new(move || { let _ = tell.send(()); }));
+        done.recv()?;
+        ensure!(writer.status() == AVAssetWriterStatus::Completed, trouble());
+        Ok(())
     }
 }

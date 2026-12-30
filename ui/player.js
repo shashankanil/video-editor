@@ -1,8 +1,10 @@
 // Plays a list of stretches of files as one film. Two video elements take turns, so the next
 // stretch is already loaded when a cut comes.
 export class Player extends EventTarget {
-  constructor(videos) {
+  /** `address` gives the address of a file from its id. */
+  constructor(videos, address) {
     super()
+    this.address = address
     this.videos = videos
     this.on = 0
     this.index = 0
@@ -46,7 +48,7 @@ export class Player extends EventTarget {
     }
   }
   #put(video, part, at) {
-    const src = `media://localhost/file/${part.asset}`
+    const src = this.address(part.asset)
     video.style.objectFit = part.fill ? 'cover' : 'contain'
     video.style.objectPosition = part.fill ? `${part.focus * 100}% ${part.focus * 100}%` : ''
     if (video.getAttribute('src') !== src) video.src = src
@@ -57,7 +59,7 @@ export class Player extends EventTarget {
     this.time = Math.max(0, Math.min(time, this.length))
     const { index, at } = this.#find(this.time)
     this.index = index
-    const src = `media://localhost/file/${this.parts[index].asset}`
+    const src = this.address(this.parts[index].asset)
     if (this.now.getAttribute('src') !== src && this.next.getAttribute('src') === src) this.#swap()
     this.#put(this.now, this.parts[index], at)
     this.now.classList.add('on')
