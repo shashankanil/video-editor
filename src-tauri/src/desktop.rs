@@ -81,7 +81,7 @@ fn listen_for_tests(handle: AppHandle, folder: PathBuf) {
 #[tauri::command]
 fn tested(result: Value) {
     if let (true, Some(folder)) = (cfg!(debug_assertions), std::env::var_os("WORKPRINT_HOME")) {
-        let _ = fs::write(PathBuf::from(folder).join("result.json"), result.to_string());
+        let _ = std::fs::write(PathBuf::from(folder).join("result.json"), result.to_string());
     }
 }
 
