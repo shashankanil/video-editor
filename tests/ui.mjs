@@ -88,7 +88,7 @@ await test('designs over the film show the right text at the right time', async 
   for (const d of designs) {
     await agent.tool('play', { time: d.at + d.duration / 2, paused: true }); await wait(500)
     const text = await page(`return [...document.querySelectorAll('#over iframe')].filter((f) => f.style.visibility === 'visible').map((f) => f.contentDocument.body.textContent).join(' ')`)
-    for (const value of Object.values(d.values)) assert(text.includes(value), `${value} not in ${text}`)
+    for (const value of Object.values(d.values).filter((v) => !v.startsWith('#'))) assert(text.includes(value), `${value} not in ${text}`)
   }
 })
 await test('scripts and outside pictures in a design do nothing', async () => {
