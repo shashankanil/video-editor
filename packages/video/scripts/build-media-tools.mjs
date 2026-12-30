@@ -167,7 +167,8 @@ function build(work) {
   const env = { ...process.env, MACOSX_DEPLOYMENT_TARGET: MACOS_MINIMUM };
 
   const browser = source(target.browser, work, "browser");
-  NodeFS.cpSync(browser, NodePath.join(result, "chrome-headless-shell"), { recursive: true });
+  // codesign takes a folder named after the program inside it for a bundle, and refuses to sign it.
+  NodeFS.cpSync(browser, NodePath.join(result, "render-browser"), { recursive: true });
 
   const vpx = source(LIBVPX, work, "libvpx");
   const prefix = NodePath.join(work, "prefix");
@@ -215,7 +216,7 @@ libvpx ${LIBVPX.version} (inside FFmpeg, decoders only), BSD: libvpx-LICENSE, li
   Configured with: ${LIBVPX_FLAGS.join(" ")}
 
 chrome-headless-shell ${BROWSER_VERSION}, Google's build of Chromium:
-  ../chrome-headless-shell/LICENSE.headless_shell and ../chrome-headless-shell/ABOUT
+  ../render-browser/LICENSE.headless_shell and ../render-browser/ABOUT
   ${target.browser.url}
   SHA-256: ${target.browser.sha256}
 `,
@@ -242,7 +243,7 @@ function check(folder) {
       if (!words.has(name)) throw new Error(`This ffmpeg has no ${name} (${kind}).`);
   }
   if (host !== "darwin-arm64") return;
-  for (const tool of ["ffmpeg", "ffprobe", "chrome-headless-shell/chrome-headless-shell"]) {
+  for (const tool of ["ffmpeg", "ffprobe", "render-browser/chrome-headless-shell"]) {
     const libraries = read("otool", ["-L", NodePath.join(folder, tool)])
       .split("\n")
       .slice(1)
