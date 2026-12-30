@@ -86,7 +86,6 @@ Most changes are one import and one replaced name.
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `apps/server/src/mcp/McpHttpServer.ts`                                                                                                                                                | Registers the agent tools                                                                   |
 | `apps/server/src/server.ts`, `ws.ts`, `auth/RpcAuthorization.ts`, `observability/RpcInstrumentation.ts`, `packages/contracts/src/rpc.ts`, `packages/client-runtime/src/rpc/client.ts` | Serve the screens' calls                                                                    |
-| `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts` and its test                                                                                                             | Lets Claude use the read-only video tools without asking                                    |
 | `packages/shared/src/t3McpToolPresentation.ts`, `packages/client-runtime/src/t3ToolSummary.ts`                                                                                        | How the tools read in a thread. The summary is English only, so no translation file changes |
 | `apps/server/src/provider/agentContextBudget.json`, `evals/mcp-tool-use/run.ts`                                                                                                       | Upstream's list of tools and its size: 84,610 bytes, was 65,481                             |
 
@@ -133,6 +132,18 @@ Each of these is a hook, a slot or a label; what it shows lives in `apps/web/src
   show a video thread as an ordinary one.
 - Rendering does not work from inside WSL.
 
+## Agent code stays identical to T3 Code
+
+The ACP packages, the providers and the adapters are never edited here. This fails if any of them
+differs from the T3 Code commit we are based on:
+
+```sh
+node scripts/check-agent-code.mjs
+```
+
+Outside Full access, Claude may therefore ask before it uses our read-only video tools: the list of
+tools it may use without asking lives in T3 Code's adapter.
+
 ## Pulling upstream updates
 
 `upstream` is fetch only; its push address is `DISABLED`.
@@ -147,6 +158,8 @@ pnpm install
 - Conflicts in `pnpm-lock.yaml`: take upstream's file, then run `pnpm install`.
 - Conflicts in icons: take ours, or run `node scripts/write-product-icons.ts`.
 - `agentContextBudget.json`: run `AgentContextBudget.test.ts` and record what it measures.
+
+Set `upstreamCommit` in `scripts/check-agent-code.mjs` to the upstream commit you merged and run it.
 
 Then look for new places that name T3 Code, which no test can find:
 
