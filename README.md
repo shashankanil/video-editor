@@ -18,10 +18,19 @@ A desktop workspace where AI agents edit video with you.
 
 Video rendering uses [HyperFrames](https://www.npmjs.com/package/hyperframes).
 
+## Download
+
+**[Download Workprint for Mac](https://github.com/shashankanil/workprint/releases)** (early test
+version). It needs Apple silicon, macOS 13 or later, and a coding agent such as Claude Code or Codex
+already installed and signed in.
+
+macOS blocks it the first time, because it isn't signed with a paid Apple developer account. Go to
+System Settings > Privacy & Security and click **Open Anyway**.
+
 ## Status
 
-Early and under development. There is no download yet: the Mac package has not been tried on a Mac. The
-documentation and a few messages still mention T3 Code.
+Early and under development. There is no speech-to-text yet, so cutting by words in the Script panel
+doesn't work on your own footage. The documentation and a few messages still mention T3 Code.
 
 ## Documentation
 
