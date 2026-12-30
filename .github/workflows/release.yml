@@ -1,6 +1,7 @@
 name: Release
 
-# Checks every change to main. A version tag also publishes the Mac app and the Linux server.
+# Checks every change to main. A version tag also drafts a release with the Linux server.
+# The Mac app is built and tried on a real Mac, then added to the draft.
 on:
   push:
     branches: [main]
@@ -15,9 +16,12 @@ jobs:
     runs-on: ubuntu-22.04 # An older system, so the server also runs on systems of that age.
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg bubblewrap
+      - run: sudo apt-get update -q && sudo apt-get install -yq bubblewrap
       - run: rustup update stable && rustup default stable
-      - run: cargo test --locked --no-default-features
+      # Workprint uses its own ffmpeg, so the tests do too.
+      - run: |
+          cargo run --locked --no-default-features -- setup
+          PATH=$(dirname "$(find ~/.local/share/workprint/tools -name ffmpeg -type f | head -n 1)"):$PATH cargo test --locked --no-default-features
         working-directory: src-tauri
       - run: cargo build --locked --release --no-default-features
         working-directory: src-tauri
@@ -41,15 +45,14 @@ jobs:
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, mac]
+    needs: linux
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { path: out, merge-multiple: true }
-      # A draft, so the disk image can be tried on a real Mac before anyone gets it.
+        with: { name: linux, path: out }
       - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Workprint ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md out/*
         env:
           GH_TOKEN: ${{ github.token }}
