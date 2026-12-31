@@ -1,5 +1,5 @@
 //! Other computers that run `workprint serve`. This one sends them scenes and gets videos back.
-//! Only the user can add one, in the window.
+//! Only the user, or an agent on this computer, can add one.
 
 use crate::{app::{App, blocking, lock}, mcp::PORT, scenes::{Job, Progress}, store::{Engine, new_id}, tools};
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -46,6 +46,8 @@ impl Machine {
         // Starting it is harmless if it already runs.
         let out = ssh(&self.ssh)?.args(["--", &self.ssh, "PATH=$HOME/.local/bin:$PATH; workprint link"]).output()?;
         let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        // The first time, ssh asks a question that nobody would see here.
+        if said.contains("Host key verification failed") { bail!("this computer hasn't connected to {0} before. Run `ssh {0}` once in a terminal, answer yes if it is the right one, then link it again", self.ssh); }
         if !out.status.success() {
             bail!("{}", if out.status.code() == Some(127) { format!("Workprint isn't installed on {}", self.name) } else if said.is_empty() { "ssh failed".into() } else { said.lines().last().unwrap().to_string() });
         }
@@ -88,7 +90,6 @@ impl Machine {
         Ok(())
     }
 
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
     pub fn ask(&self) -> Result<Value> { self.call("GET", "/environments", Value::Null) }
 
     /// Have it render a job. The video lands in the folder as `scene.mp4`, or the pictures are returned.
@@ -125,8 +126,6 @@ impl Machine {
 
 fn ready(about: &Value, engine: Engine) -> bool { about["engines"].as_array().is_some_and(|l| l.iter().any(|e| e["engine"] == json!(engine) && e["ready"] == true)) }
 
-// Only the app's window links computers.
-#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 impl App {
     fn keep_machines(&self) -> Result<()> {
         let list = lock(&self.machines).clone();
@@ -146,7 +145,7 @@ impl App {
         let name = json!(engine);
         let name = name.as_str().unwrap();
         if !tools::DOWNLOADS.is_empty() { bail!("{name} isn't set up yet; call set_up_environment, then list_environments to follow it") }
-        bail!("nothing here can render {name}, and no linked computer can either. The user can link one on Workprint's Agents page{}", if engine == Engine::Blender { ", or install Blender on this Mac" } else { "" })
+        bail!("nothing here can render {name}, and no linked computer can either. link_computer adds one the user can reach with ssh{}", if engine == Engine::Blender { ", or install Blender on this Mac" } else { "" })
     }
 
     /// Link a computer, or ask one again what it can do.
@@ -174,23 +173,30 @@ impl App {
         self.changed();
         Ok(())
     }
-    /// Set up an engine on a linked computer, and wait until it is done.
-    pub async fn set_up_machine(self: &Arc<Self>, id: &str, engine: Engine) -> Result<()> {
-        let machine = lock(&self.machines).iter().find(|m| m.id == id).cloned().context("that computer isn't linked")?;
-        let (ssh, app) = (machine.ssh.clone(), self.clone());
-        blocking(move || {
-            let key = json!(engine).as_str().unwrap().to_string();
-            machine.call("POST", "/environments", json!({"engine": engine}))?;
-            loop {
+    /// Start setting up an engine on a linked computer. `list_environments` and the window follow it.
+    pub async fn set_up_machine(self: &Arc<Self>, machine: Machine, engine: Engine) -> Result<()> {
+        let (there, key) = (machine.clone(), json!(engine).as_str().unwrap().to_string());
+        blocking(move || there.call("POST", "/environments", json!({"engine": engine}))).await?;
+        let app = self.clone();
+        tokio::spawn(async move {
+            let (name, id, ssh) = (machine.name.clone(), machine.id.clone(), machine.ssh.clone());
+            let watch = app.clone();
+            let result = blocking(move || loop {
                 let about = machine.ask()?;
-                (app.tell)("setup", json!({"machine": machine.id, "engine": engine, "now": about["setup"][&key]}));
-                match about["setup"][&key]["state"].as_str() {
+                let now = about["setup"][&key].clone();
+                if let Some(m) = lock(&watch.machines).iter_mut().find(|m| m.id == machine.id) { m.about = about; }
+                (watch.tell)("setup", json!({"machine": machine.id, "engine": engine, "now": now}));
+                match now["state"].as_str() {
                     Some("running") => std::thread::sleep(Duration::from_millis(700)),
-                    Some("failed") => bail!("{}", about["setup"][&key]["reason"].as_str().unwrap_or("it failed")),
+                    Some("failed") => bail!("{}", now["reason"].as_str().unwrap_or("it failed")),
                     _ => return Ok(()),
                 }
-            }
-        }).await?;
-        self.link_machine(ssh).await.map(|_| ())
+            }).await;
+            // Ask what it can do now, unless it was unlinked in the meantime.
+            if lock(&app.machines).iter().any(|m| m.id == id) { let _ = app.link_machine(ssh).await; }
+            (app.tell)("setup", json!({"machine": id, "engine": engine, "now": Value::Null}));
+            if let Err(e) = result { (app.tell)("trouble", format!("Setting up {name} failed: {e:#}").into()); }
+        });
+        Ok(())
     }
 }

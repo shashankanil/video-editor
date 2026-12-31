@@ -7,7 +7,7 @@ description: Work with a Workprint on another computer, move files to and from i
 
 There are two ways it can be set up. `list_environments` shows which computers can render what.
 
-**Workprint is here, and a linked computer renders.** You do nothing special. `render_scene` picks a computer that can do the job, sends the files, and brings the video back. Use `on` to choose: `"here"`, or a computer's name. Only the user can link one, on Workprint's Agents page.
+**Workprint is here, and a linked computer renders.** You do nothing special. `render_scene` picks a computer that can do the job, sends the files, and brings the video back. Use `on` to choose: `"here"`, or a computer's name. `link_computer` adds one when the user asks, if their SSH key already opens it.
 
 **Workprint itself is on another computer.** That one lets others in with a switch on its Agents page, or `workprint network tailscale` on a server. Then, where you are:
 
@@ -21,4 +21,4 @@ The other computer shows both, filled in. The key lets anyone holding it edit, s
 - On a server nobody sees a window. `play` does nothing, so check with `look`.
 - "Doesn't answer" means Workprint is closed there, the computer is asleep, or it is off the network. Tell the user. Nothing already done is lost.
 
-**An engine isn't ready.** If `list_environments` says `can_set_up`, tell the user what will be downloaded and how large it is, call `set_up_environment`, and check again until it is ready. If it can't be set up, three.js and shaders work everywhere and can often do the job.
+**An engine isn't ready.** If `list_environments` says `can_set_up`, tell the user what will be downloaded and how large it is, call `set_up_environment` (with `on` for a linked computer), and check again until it is ready. If it can't be set up, three.js and shaders work everywhere and can often do the job.

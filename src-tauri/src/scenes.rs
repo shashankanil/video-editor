@@ -147,7 +147,7 @@ impl App {
             let result = self.clone().make_video(&scene, machine, &stop).await;
             let now = match result {
                 Ok(asset) => {
-                    (self.tell)("did", json!({"who": "", "text": format!("Rendered {}", scene.name)}));
+                    (self.tell)("did", json!({"who": "", "text": format!("Rendered {}", scene.name), "undo": false}));
                     Some(Progress::Done { asset: Some(asset.id) })
                 }
                 Err(_) if stop.load(Relaxed) => None,

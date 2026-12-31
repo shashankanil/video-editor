@@ -133,9 +133,10 @@ impl App {
             if !todo.is_empty() && !matches!(*now, Hearing::Running { .. }) {
                 *now = Hearing::Running { step: "Starting".into(), progress: 0.0 };
                 let app = self.clone();
+                self.deaf.store(false, std::sync::atomic::Ordering::Relaxed);
                 std::thread::spawn(move || {
                     let say = |step: &str, progress: f64| *lock(&app.hearing) = Hearing::Running { step: step.into(), progress };
-                    let result = todo.iter().enumerate().try_for_each(|(i, a)| write_down(a, language.as_deref().unwrap_or("auto"), &app.cache.join("sound"), &|step, p| say(step, if step == HEARING { (i as f64 + p) / todo.len() as f64 } else { p })));
+                    let result = todo.iter().enumerate().try_for_each(|(i, a)| write_down(&app, a, language.as_deref().unwrap_or("auto"), &app.cache.join("sound"), &|step, p| say(step, if step == HEARING { (i as f64 + p) / todo.len() as f64 } else { p })));
                     *lock(&app.hearing) = match result { Ok(()) => Hearing::None, Err(e) => Hearing::Failed { reason: format!("{e:#}") } };
                 });
             }
@@ -157,21 +158,29 @@ impl App {
 
 const HEARING: &str = "Listening";
 
-fn write_down(asset: &Asset, language: &str, cache: &Path, say: &dyn Fn(&str, f64)) -> Result<()> {
+fn write_down(app: &App, asset: &Asset, language: &str, cache: &Path, say: &dyn Fn(&str, f64)) -> Result<()> {
+    let stopped = || if app.deaf.load(std::sync::atomic::Ordering::Relaxed) { Err(anyhow!("cancelled")) } else { Ok(()) };
     let model = tools::speech_model(say)?;
+    stopped()?;
     say(HEARING, 0.0);
     // A program of its own, so the memory comes back and a crash takes nothing with it.
     let mut child = Command::new(std::env::current_exe()?).arg("hear").arg(&model).arg(&asset.path).args([&asset.duration.to_string(), language]).arg(cache)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let mut errors = child.stderr.take().unwrap();
     let said = std::thread::spawn(move || { let mut text = String::new(); let _ = errors.read_to_string(&mut text); text });
+    let out = child.stdout.take().unwrap();
+    *lock(&app.ear) = Some(child);
+    // It may have been cancelled just before there was anything to stop.
+    if stopped().is_err() { if let Some(child) = lock(&app.ear).as_mut() { let _ = child.kill(); } }
     let mut found = None;
-    for line in BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
+    for line in BufReader::new(out).lines().map_while(Result::ok) {
         if let Some(p) = line.strip_prefix("p ") { say(HEARING, p.parse().unwrap_or(0.0)); }
         if let Some(text) = line.strip_prefix("done ") { found = Some(text.to_string()); }
     }
-    let ok = child.wait()?.success();
+    let child = lock(&app.ear).take();
+    let ok = child.context("it is gone")?.wait()?.success();
     let said = said.join().unwrap_or_default();
+    stopped()?;
     let found = found.filter(|_| ok).with_context(|| format!("can't transcribe {}: {}", asset.name, said.trim().lines().last().unwrap_or("it stopped")))?;
     let to = file(asset);
     fs::create_dir_all(to.parent().unwrap())?;

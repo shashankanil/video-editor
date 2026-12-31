@@ -66,8 +66,13 @@ pub struct App {
     agents: Mutex<Vec<String>>,
     /// What the window last said it was showing.
     watching: Mutex<Value>,
+    #[cfg(feature = "desktop")]
+    reports: std::sync::atomic::AtomicUsize,
     /// Transcribing.
     pub hearing: Mutex<speech::Hearing>,
+    /// The program that is listening, so it can be stopped.
+    pub ear: Mutex<Option<std::process::Child>>,
+    pub deaf: AtomicBool,
 }
 
 /// How the user or an agent wants the film.
@@ -89,7 +94,7 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn args<T: DeserializeOwned>(value: Value) -> Result<T> {
+pub fn args<T: DeserializeOwned>(value: Value) -> Result<T> {
     serde_json::from_value(value).context("those arguments don't fit")
 }
 
@@ -121,7 +126,7 @@ pub fn built_in_designs() -> Vec<Design> {
 /// The one skill agents get: a short start, and a guide for each kind of work.
 const SKILL: &str = include_str!("../../skills/workprint/SKILL.md");
 macro_rules! guides { ($($name:literal),*) => { [$(($name, include_str!(concat!("../../skills/workprint/guides/", $name, ".md")))),*] }; }
-pub const GUIDES: [(&str, &str); 9] = guides!("first-cut", "tighten", "sound", "finish", "designs", "scenes", "blender", "cuda", "remote");
+pub const GUIDES: [(&str, &str); 10] = guides!("first-cut", "tighten", "sound", "finish", "designs", "scenes", "blender", "cuda", "remote", "manage");
 
 /// What a skill says it is for, from its first lines.
 pub fn about(text: &str) -> Option<String> {
@@ -177,7 +182,10 @@ impl App {
             machines: Mutex::new(fs::read(folder.join("machines.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
             tell, renderer, exports, cache, address, named: false, folder,
             work: Work::default(), guests: Mutex::default(), passes: Mutex::default(),
-            export: Mutex::default(), stop: AtomicBool::new(false), agents: Mutex::default(), watching: Mutex::new(Value::Null), hearing: Mutex::default(),
+            export: Mutex::default(), stop: AtomicBool::new(false), agents: Mutex::default(), watching: Mutex::new(Value::Null),
+            #[cfg(feature = "desktop")]
+            reports: Default::default(),
+            hearing: Mutex::default(), ear: Mutex::default(), deaf: AtomicBool::new(false),
         })
     }
 
@@ -214,12 +222,31 @@ impl App {
         self.changed();
     }
 
+    pub fn connected(&self) -> Vec<String> { lock(&self.agents).clone() }
+
+    /// A file to hand over: an asset, or the last export and its subtitles.
+    pub fn finished(&self, asset: Option<String>) -> Result<(PathBuf, Option<PathBuf>)> {
+        if let Some(id) = asset { return Ok((self.asset_file(&id).with_context(|| format!("no asset with id {id}"))?.0, None)); }
+        match &*lock(&self.export) { Export::Done { path, subtitles } => Ok((path.clone(), subtitles.clone())), _ => bail!("no finished export; call export first, or name an asset") }
+    }
+
     #[cfg(feature = "desktop")]
-    pub fn watching(&self, now: Value) { *lock(&self.watching) = now; }
+    pub fn watching(&self, now: Value) { *lock(&self.watching) = now; self.reports.fetch_add(1, Ordering::Relaxed); }
+
+    /// Ask the window what it is showing. By itself it says so only now and then, and hardly ever while other windows cover it.
+    #[cfg(feature = "desktop")]
+    async fn ask_window(&self) {
+        let before = self.reports.load(Ordering::Relaxed);
+        (self.tell)("report", Value::Null);
+        for _ in 0..30 {
+            if self.reports.load(Ordering::Relaxed) != before { return; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
 
     fn did(&self, who: &str, text: String) -> Reply {
         self.changed();
-        (self.tell)("did", json!({"who": who, "text": text}));
+        (self.tell)("did", json!({"who": who, "text": text, "undo": true}));
         Reply::Text(text)
     }
 
@@ -231,23 +258,30 @@ impl App {
         #[derive(Deserialize)] struct One { design: String }
         #[derive(Deserialize)] struct Named { skill: String }
         #[derive(Deserialize)] struct Which { scene: String, #[serde(default)] times: Vec<f64>, #[serde(default)] on: Option<String> }
-        #[derive(Deserialize)] struct Needs { engine: Engine }
         #[derive(Deserialize)] struct Name { name: String }
+        #[derive(Deserialize)] struct Open { #[serde(default)] film: Option<String> }
         #[derive(Deserialize)] struct Fetch { #[serde(default)] asset: Option<String> }
         #[derive(Deserialize)] struct Steps { #[serde(default)] steps: Option<usize> }
         #[derive(Deserialize)] struct Hear { #[serde(default)] assets: Vec<String>, #[serde(default)] language: Option<String> }
         #[derive(Deserialize)] struct Batch { edits: Vec<Value> }
         #[derive(Deserialize)] struct NewSkill { skill: String, description: String, text: String }
         if !who.is_empty() && !lock(&self.agents).contains(&who) { self.seen(who.clone()); }
+        // A misspelt setting must not look as if it worked. `mix` is only for the window.
+        if !who.is_empty() && name != "mix" { mcp::known_fields(&name, &value)?; }
         Ok(match name.as_str() {
-            "get_state" => Reply::Json(self.state()?),
+            "get_state" => {
+                let Open { film } = args(value)?;
+                #[cfg(feature = "desktop")]
+                self.ask_window().await;
+                Reply::Json(self.state(film.as_deref())?)
+            }
             "list_assets" => {
                 let find: Find = args(value)?;
                 let query = find.query.to_lowercase();
                 let store = lock(&self.store);
                 let found: Vec<_> = store.data.assets.iter().filter(|a| find.kind.is_none_or(|k| a.kind == k)
                     && query.split_whitespace().all(|word| format!("{} {} {}", a.name, a.note, a.tags.join(" ")).to_lowercase().contains(word))).collect();
-                Reply::Json(json!(found))
+                Reply::Json(found.into_iter().map(|a| { let mut one = json!(a); if !a.path.exists() { one["missing"] = true.into(); } one }).collect())
             }
             "import_assets" => {
                 let Paths { paths } = args(value)?;
@@ -257,7 +291,7 @@ impl App {
                 for asset in added { kept.push(lock(&self.store).add_asset(asset)?); }
                 if !kept.is_empty() {
                     let text = if kept.len() == 1 { format!("Added {} to the library", kept[0].name) } else { format!("Added {} files to the library", kept.len()) };
-                    self.did(&who, text);
+                    self.told(&who, text);
                 }
                 ensure!(!kept.is_empty(), "{}", failed.join("; "));
                 Reply::Json(json!({"added": kept, "failed": failed}))
@@ -292,7 +326,7 @@ impl App {
                     let mut store = lock(&self.store);
                     match if name == "undo" { store.undo() } else { store.redo() } { Ok(text) => said.push(text), Err(e) if said.is_empty() => return Err(e), Err(_) => break }
                 }
-                self.did(&who, said.join("; "))
+                self.told(&who, said.join("; "))
             }
             "inspect" => Reply::Json(self.inspect(args(value)?).await?),
             "transcribe" => { let Hear { assets, language } = args(value)?; Reply::Json(self.transcribe(assets, language, !who.is_empty()).await?) }
@@ -343,10 +377,10 @@ impl App {
             "list_environments" => {
                 let mut here = blocking(|| Ok(scenes::environments())).await?;
                 here["setup"] = json!(*lock(&self.work.setup));
-                let linked: Vec<_> = lock(&self.machines).iter().map(|m| json!({"name": m.name, "engines": m.about["engines"], "card": m.about["card"]})).collect();
+                let linked: Vec<_> = lock(&self.machines).iter().map(|m| json!({"name": m.name, "ssh": m.ssh, "engines": m.about["engines"], "card": m.about["card"], "setup": m.about["setup"]})).collect();
                 Reply::Json(json!({"here": here, "linked": linked}))
             }
-            "set_up_environment" => { let Needs { engine } = args(value)?; self.clone().start_setup(engine)?; Reply::Text("Started; follow it with list_environments".into()) }
+            "show" | "reveal" | "relink_asset" | "cancel_transcription" | "delete_skill" | "list_agents" | "set_agent" | "link_computer" | "unlink_computer" | "set_up_environment" | "get_network" | "set_network" => self.manage(&name, value, &who).await?,
             "upload_url" => {
                 let Name { name } = args(value)?;
                 let file = Path::new(&name).file_name().and_then(|n| n.to_str()).context("give a file name")?;
@@ -356,10 +390,7 @@ impl App {
             }
             "download_url" => {
                 let Fetch { asset } = args(value)?;
-                let (file, subtitles) = match asset {
-                    Some(id) => (self.asset_file(&id).with_context(|| format!("no asset with id {id}"))?.0, None),
-                    None => match &*lock(&self.export) { Export::Done { path, subtitles } => (path.clone(), subtitles.clone()), _ => bail!("no finished export; call export first, or name an asset") },
-                };
+                let (file, subtitles) = self.finished(asset)?;
                 let link = |file: PathBuf| { let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned(); self.pass(Some(file), "get", &name) };
                 let mut links = json!({"url": link(file), "note": "Works for an hour."});
                 if let Some(srt) = subtitles { links["subtitles_url"] = link(srt).into(); }
@@ -383,10 +414,9 @@ impl App {
                 fs::create_dir_all(&folder)?;
                 // A JSON string is also a valid YAML one, whatever it contains.
                 fs::write(folder.join("SKILL.md"), format!("---\nname: {skill}\ndescription: {}\n---\n\n{text}\n", json!(description)))?;
-                self.did(&who, format!("Saved the skill {skill}"))
+                self.told(&who, format!("Saved the skill {skill}"))
             }
             _ => {
-                if !who.is_empty() { mcp::known_fields(&name, &value)?; }
                 let Value::Object(mut fields) = value else { bail!("those arguments don't fit") };
                 fields.insert("edit".into(), name.clone().into());
                 let same = fields.get(if name == "save_scene" { "scene" } else { "design" }).and_then(Value::as_str).map(String::from);
@@ -400,9 +430,10 @@ impl App {
     }
 
     /// The film as agents see it. Subtitles are many, so they are only counted unless `all`.
-    fn film(&self, all: bool) -> Result<Value> {
+    fn film(&self, all: bool) -> Result<Value> { self.film_called(None, all) }
+    fn film_called(&self, id: Option<&str>, all: bool) -> Result<Value> {
         let store = lock(&self.store);
-        let film = store.data.film()?;
+        let film = match id { Some(id) => store.data.films.iter().find(|f| f.id == id).context("no film with that id")?, None => store.data.film()? };
         let mut from = 0.0;
         let round = |t: f64| (t * 1000.0).round() / 1000.0;
         let clips: Vec<_> = film.clips.iter().map(|c| {
@@ -426,10 +457,12 @@ impl App {
         Ok(out)
     }
 
-    fn state(&self) -> Result<Value> {
-        let film = self.film(true)?;
-        let films: Vec<_> = lock(&self.store).data.films.iter().map(|f| json!({"id": f.id, "name": f.name})).collect();
-        Ok(json!({"film": film, "films": films, "watching": *lock(&self.watching)}))
+    fn state(&self, film: Option<&str>) -> Result<Value> {
+        let film = self.film_called(film, true)?;
+        let store = lock(&self.store);
+        let films: Vec<_> = store.data.films.iter().map(|f| json!({"id": f.id, "name": f.name, "length": (f.length() * 1000.0).round() / 1000.0, "clips": f.clips.len(), "open": f.id == store.data.film})).collect();
+        let (undo, redo) = store.history(8);
+        Ok(json!({"film": film, "films": films, "undo": undo, "redo": redo, "watching": *lock(&self.watching)}))
     }
 
     /// The guides that come with Workprint, then the user's own skills.
@@ -546,7 +579,7 @@ impl App {
     }
 }
 
-fn plain(name: &str) -> bool {
+pub fn plain(name: &str) -> bool {
     !name.is_empty() && name.len() <= 64 && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 

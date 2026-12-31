@@ -14,6 +14,7 @@ export class Player extends EventTarget {
     this.mix = new Audio()
     this.mix.preload = 'auto'
     this.mixed = null
+    this.heard = { at: 0, when: 0 } // Where the mix was when it last moved.
     // Frames stop while the window is covered, but the film must still cut on time.
     this.mix.addEventListener('timeupdate', () => this.#tick())
     const tick = () => { this.#tick(); requestAnimationFrame(tick) }
@@ -37,17 +38,32 @@ export class Player extends EventTarget {
     if (url === this.mixed) return
     this.mixed = url
     this.mix.pause()
+    for (const slot of [...this.slots.values(), ...this.spare]) this.#ownSound(slot.video)
     if (!url) { this.mix.removeAttribute('src'); this.mix.load(); return }
     this.mix.src = url
     this.mix.currentTime = this.time
   }
+  /**
+   * Clips have no sound of their own while the mix plays. Muting isn't enough: macOS would still start a muted
+   * sound again after every jump and change of speed, and with some sound devices that holds the picture for seconds.
+   */
+  #ownSound(video) { for (const track of video.audioTracks ?? []) if (track.enabled !== !this.mixed) track.enabled = !this.mixed }
   /** The mix waits until the picture moves, because video takes longer to start than sound. */
   #startMix(video) {
     if (!this.mixed || !this.mix.paused || this.mix.ended || this.mix.seeking || this.mix.readyState < 3) return
     const moving = !video || !video.seeking && video.currentTime > this.from + 0.01
     if (!moving && performance.now() - this.began < 700) return
     if (Math.abs(this.mix.currentTime - this.time) > 0.03) { this.mix.currentTime = this.time; return }
+    this.heard = { at: this.mix.currentTime, when: performance.now() }
     this.mix.play().catch(() => {})
+  }
+  /** Whether the mix really moves. If the sound device holds it up, the picture goes on and the mix catches up. */
+  #listen(now) {
+    if (!this.mixed || this.mix.paused || this.mix.seeking || this.mix.ended) return
+    const at = this.mix.currentTime, stuck = now - this.heard.when > 600
+    if (at === this.heard.at) return
+    this.heard = { at, when: now }
+    if (stuck && Math.abs(at - this.time) > 0.2) this.mix.currentTime = this.time
   }
   #begin() { this.began = this.last = performance.now(); this.from = Infinity; this.mix.pause() }
 
@@ -81,6 +97,7 @@ export class Player extends EventTarget {
     const now = performance.now(), passed = Math.min(1, (now - this.last) / 1000)
     this.last = now
     if (this.playing && !this.empty) {
+      this.#listen(now)
       const { index, from } = indexAt(this.film, this.time), clip = this.film.clips[index], end = from + lengthOf(clip), slot = this.slots.get(clip.id)
       if (this.#mixing) this.time = this.mix.ended ? this.length : Math.max(this.time - 0.2, this.mix.currentTime)
       else if (slot?.kind === 'video') {
@@ -95,7 +112,7 @@ export class Player extends EventTarget {
     }
     this.dispatchEvent(new Event('time'))
   }
-  get #mixing() { return this.mixed && !this.mix.paused && !this.mix.seeking && this.mix.readyState > 2 || this.mixed && this.mix.ended }
+  get #mixing() { return this.mixed && !this.mix.paused && !this.mix.seeking && this.mix.readyState > 2 && performance.now() - this.heard.when < 600 || this.mixed && this.mix.ended }
 
   #slot(key, id) {
     let slot = this.slots.get(key)
@@ -120,6 +137,7 @@ export class Player extends EventTarget {
     Object.assign(video, { playsInline: true, preload: 'auto', muted: true, preservesPitch: true })
     image.alt = ''
     video.addEventListener('timeupdate', () => this.#tick())
+    video.audioTracks?.addEventListener('addtrack', () => this.#ownSound(video))
     const slot = { box, video, image, tint, src: null }
     video.addEventListener('error', () => video.getAttribute('src') && this.now === video && this.dispatchEvent(new Event('trouble')))
     box.append(video, image, tint)

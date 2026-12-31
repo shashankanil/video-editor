@@ -44,7 +44,7 @@ header .left { display: flex; align-items: center; gap: 6px; min-width: 0; point
 header .right { justify-self: end; display: flex; align-items: center; gap: 4px }
 header .right .main { margin-left: 6px }
 #export { position: relative; overflow: hidden; min-width: 78px }
-#export.busy { background: var(--raised); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line) }
+#export.running { background: var(--raised); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line) }
 #export::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--red); box-shadow: var(--red-glow); transform-origin: left; transform: scaleX(var(--done, 0)) }
 nav { display: flex; gap: 2px }
 nav button { background: none; box-shadow: none; color: var(--soft); position: relative }
@@ -85,7 +85,7 @@ body[data-page=assets] #assets, body[data-page=designs] #designs, body[data-page
 #track { position: relative; touch-action: none }
 #lane { position: relative; min-height: 6px }
 .placed { position: absolute; top: 0; height: 21px; border-radius: 5px; background: #1b1a2a; box-shadow: inset 0 0 0 1px #34324c; color: #d4d1f0; font-size: 11px; line-height: 21px; padding: 0 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 6px }
-.placed.on { background: var(--red); color: var(--on-red); box-shadow: none; font-weight: 600 }
+.placed.placed.on { background: var(--red); color: var(--on-red); box-shadow: none; font-weight: 600 }
 #lane .row-of { position: relative; height: 25px }
 #sounds .row-of { position: relative; height: 25px; top: 4px } #sounds:not(:empty) { padding-bottom: 4px }
 .placed.layer { background: #16242c; box-shadow: inset 0 0 0 1px #2b4552; color: #cfe6ee } .placed.sound { background: #221b2c; box-shadow: inset 0 0 0 1px #433556; color: #e2d6f0 } .placed.line { padding: 0 4px; font-size: 10px; opacity: .8 }

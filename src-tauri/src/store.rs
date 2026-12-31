@@ -1,7 +1,7 @@
 //! The library, films and designs, and every edit that can be made to them.
 //! The window and connected agents both go through [`Store::edit`], so undo covers both.
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
@@ -489,6 +489,8 @@ pub enum Edit {
     OpenFilm { film: String },
     RenameFilm { name: String },
     DeleteFilm { film: String },
+    /// Copy a film (and open the copy), a design or a scene.
+    Duplicate { id: String, #[serde(default)] name: Option<String> },
     AddClip { asset: String, #[serde(default)] start: f64, #[serde(default)] end: Option<f64>, #[serde(default)] index: Option<usize>, #[serde(flatten)] look: Look },
     SetClips { clips: Vec<NewClip> },
     UpdateClip { clip: String, #[serde(default)] start: Option<f64>, #[serde(default)] end: Option<f64>, #[serde(default)] index: Option<usize>, #[serde(flatten)] look: Look },
@@ -648,6 +650,33 @@ impl Edit {
                     data.film = data.films[index.min(data.films.len() - 1)].id.clone();
                 }
                 format!("Deleted {}", gone.name)
+            }
+            Edit::Duplicate { id, name } => {
+                if let Some(n) = &name { ensure!(!n.trim().is_empty(), "the copy needs a name"); }
+                let called = |old: &str| name.clone().unwrap_or_else(|| format!("{old} copy"));
+                if let Some(old) = data.films.iter().find(|f| f.id == id) {
+                    let mut new = Film { id: new_id("f"), name: called(&old.name), ..old.clone() };
+                    // An id kept from the first film must not change the copy.
+                    for c in &mut new.clips { c.id = new_id("c"); }
+                    for o in &mut new.overlays { o.id = new_id("o"); }
+                    for s in &mut new.sounds { s.id = new_id("u"); }
+                    for l in &mut new.layers { l.id = new_id("l"); }
+                    let text = format!("Copied {} to {}", old.name, new.name);
+                    data.film = new.id.clone();
+                    data.films.push(new);
+                    text
+                } else if let Some(old) = data.designs.iter().find(|d| d.id == id) {
+                    let new = Design { id: new_id("d"), name: called(&old.name), built_in: false, ..old.clone() };
+                    let text = format!("Copied {} to {}", old.name, new.name);
+                    data.designs.push(new);
+                    text
+                } else {
+                    let old = data.scene(&id).ok().context("no film, design or scene with that id")?;
+                    let new = Scene { id: new_id("s"), name: called(&old.name), asset: None, stale: false, ..old.clone() };
+                    let text = format!("Copied {} to {}", old.name, new.name);
+                    data.scenes.push(new);
+                    text
+                }
             }
             Edit::AddClip { asset, start, end, index, look } => {
                 let clip = data.clip(&asset, start, end, look)?;
@@ -1017,11 +1046,12 @@ impl Store {
                     Some("set_captions") => { crate::speech::fill_lines(&mut value, data).with_context(which)?; serde_json::from_value(value).context("those arguments don't fit").with_context(which)? }
                     _ => serde_json::from_value(value).context("those arguments don't fit").with_context(which)?,
                 };
-                let before = data.ids();
+                let (before, films) = (data.ids(), data.films.len());
                 let done = edit.apply(data);
                 let text = if count > 1 { done.with_context(which)? } else { done? };
                 let mut new = data.ids().into_iter().filter(|id| !before.contains(id));
-                all.push((text, new.next().filter(|_| new.next().is_none())));
+                // A copied film brings many new ids, but it is one thing.
+                all.push((text, if data.films.len() > films { Some(data.film.clone()) } else { new.next().filter(|_| new.next().is_none()) }));
             }
             Ok(if count == 1 { all[0].0.clone() } else { format!("{count} changes: {}", all[0].0) })
         })?;
@@ -1064,11 +1094,7 @@ impl Store {
             (video.id, video.version, video.note, video.tags) = (old.id, old.version + 1, old.note, old.tags);
         }
         let place = |data: &mut Data| {
-            match data.assets.iter_mut().find(|a| a.id == video.id) { Some(a) => *a = video.clone(), None => data.assets.push(video.clone()) }
-            for clip in data.films.iter_mut().flat_map(|f| &mut f.clips).filter(|c| c.asset == video.id) {
-                clip.end = clip.end.min(video.duration);
-                clip.start = clip.start.min((clip.end - MIN_LENGTH).max(0.0));
-            }
+            replace(data, &video);
             if let Some(s) = data.scenes.iter_mut().find(|s| s.id == scene.id) {
                 s.asset = Some(video.id.clone());
                 s.stale = !s.same(scene);
@@ -1078,6 +1104,30 @@ impl Store {
         for step in self.undo.iter_mut().chain(&mut self.redo) { place(&mut step.before); }
         self.save()?;
         Ok(video)
+    }
+
+    /// Point an asset at another file: it moved, or there is a better copy. Undo doesn't cover this, as with `add_asset`.
+    pub fn relink(&mut self, id: &str, mut new: Asset) -> Result<Asset> {
+        let old = self.data.asset(id)?.clone();
+        ensure!(new.kind == old.kind, "{} isn't the same kind of file as {}", new.name, old.name);
+        if let Some(other) = self.data.assets.iter().find(|a| a.path == new.path && a.id != id) { bail!("that file is already in the library as {}", other.id); }
+        if new.kind != Kind::Image {
+            let ends = |f: &Film| -> Vec<f64> { f.clips.iter().filter(|c| c.asset == id).map(|c| c.end).chain(f.sounds.iter().filter(|s| s.asset == id).map(|s| s.end)).chain(f.layers.iter().filter(|l| l.asset == id).map(|l| l.start + l.duration)).collect() };
+            let last = self.data.films.iter().flat_map(ends).fold(0.0, f64::max);
+            // The same recording can differ by a few frames between copies.
+            ensure!(last <= new.duration + 0.25, "that file is {}, and films use this one up to {}", seconds(new.duration), seconds(last));
+        }
+        (new.id, new.name, new.version, new.note, new.tags) = (old.id, old.name, old.version + 1, old.note, old.tags);
+        replace(&mut self.data, &new);
+        for step in self.undo.iter_mut().chain(&mut self.redo).filter(|s| s.before.assets.iter().any(|a| a.id == id)) { replace(&mut step.before, &new); }
+        self.save()?;
+        Ok(new)
+    }
+
+    /// The newest changes, newest first: what undo would take back, and what redo would bring back.
+    pub fn history(&self, most: usize) -> (Vec<&str>, Vec<&str>) {
+        let last = |steps: &'_ [Step]| -> Vec<usize> { (0..steps.len()).rev().take(most).collect() };
+        (last(&self.undo).into_iter().map(|i| self.undo[i].text.as_str()).collect(), last(&self.redo).into_iter().map(|i| self.redo[i].text.as_str()).collect())
     }
 
     pub fn undo(&mut self) -> Result<String> {
@@ -1098,6 +1148,20 @@ impl Store {
 
     pub fn can_undo(&self) -> bool { !self.undo.is_empty() }
     pub fn can_redo(&self) -> bool { !self.redo.is_empty() }
+}
+
+/// Put a file in place of the one an asset had, and keep clips inside it.
+fn replace(data: &mut Data, new: &Asset) {
+    match data.assets.iter_mut().find(|a| a.id == new.id) { Some(a) => *a = new.clone(), None => data.assets.push(new.clone()) }
+    if new.kind == Kind::Image { return; }
+    for clip in data.films.iter_mut().flat_map(|f| &mut f.clips).filter(|c| c.asset == new.id) {
+        clip.end = clip.end.min(new.duration);
+        clip.start = clip.start.min((clip.end - MIN_LENGTH).max(0.0));
+    }
+    for sound in data.films.iter_mut().flat_map(|f| &mut f.sounds).filter(|s| s.asset == new.id) {
+        sound.end = sound.end.min(new.duration);
+        sound.start = sound.start.min((sound.end - MIN_LENGTH).max(0.0));
+    }
 }
 
 #[cfg(test)]
@@ -1184,6 +1248,37 @@ mod tests {
         s.undo().unwrap();
         assert_eq!(s.data.asset("v1").unwrap().path, PathBuf::from("v2"));
         assert!(s.data.scenes[0].stale, "the older code no longer matches the video");
+    }
+
+    #[test]
+    fn a_copied_film_leaves_the_first_alone() {
+        let mut s = store();
+        let first = s.data.film().unwrap().clone();
+        let done = s.batch(vec![serde_json::json!({"edit": "duplicate", "id": first.id}), serde_json::json!({"edit": "rename_film", "name": "Short"})]).unwrap();
+        assert_eq!(done[0].1.as_deref(), Some(s.data.film.as_str()));
+        let copy = s.data.film().unwrap().clone();
+        assert_eq!((copy.name.as_str(), copy.clips.len()), ("Short", first.clips.len()));
+        assert!(s.edit(Edit::Remove { ids: vec![first.clips[0].id.clone()] }).is_err(), "ids from the first film mean nothing in the copy");
+        s.edit(Edit::Remove { ids: vec![copy.clips[0].id.clone()] }).unwrap();
+        assert_eq!(s.data.films.iter().find(|f| f.id == first.id), Some(&first));
+        assert_eq!(s.history(1).0.len(), 1);
+    }
+
+    #[test]
+    fn a_moved_file_can_be_found_again() {
+        let mut s = store();
+        let id = s.data.film().unwrap().clips[0].asset.clone();
+        let old = s.data.asset(&id).unwrap().clone();
+        let file = |duration, kind| Asset { id: "x".into(), name: "x".into(), path: "elsewhere".into(), duration, kind, ..old.clone() };
+        assert!(s.relink(&id, file(0.5, old.kind)).is_err(), "too short for what the film uses");
+        assert!(s.relink(&id, file(20.0, Kind::Audio)).is_err());
+        let film = s.data.film().unwrap().clone();
+        let new = s.relink(&id, file(20.0, old.kind)).unwrap();
+        assert_eq!((new.id, new.name, new.version, new.path), (id.clone(), old.name.clone(), old.version + 1, PathBuf::from("elsewhere")));
+        assert_eq!(s.data.film().unwrap(), &film);
+        s.edit(Edit::RenameFilm { name: "B".into() }).unwrap();
+        s.undo().unwrap();
+        assert_eq!(s.data.asset(&id).unwrap().path, PathBuf::from("elsewhere"), "undo doesn't bring back a file that is gone");
     }
 
     #[test]

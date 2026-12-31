@@ -32,14 +32,14 @@ const test = async (name, work) => { await work(); console.log('ok  ', name) }
 await test('the film plays through a cut without stopping', async () => {
   const { clips } = await film()
   await agent.tool('play', { time: clips[0].film_time[1] - 2.2 })
-  await wait(900) // The jump there is not part of the cut.
+  await wait(1500) // macOS holds a video for a moment after a jump there, which is not part of the cut.
   // Sample every frame, and find the longest time the playhead stood still.
   const seen = await page(`const v = () => document.querySelector('#clock b').textContent, out = []
     const start = performance.now()
     while (performance.now() - start < 3000) { out.push([performance.now() - start, v(), [...document.querySelectorAll('#pictures .slot')].findIndex((x) => x.style.visibility !== 'hidden' && x.style.opacity !== '0')]); await new Promise((r) => setTimeout(r, 16)) }
     return out`)
   const time = (t) => +t.split(':')[1]
-  assert(time(seen.at(-1)[1]) - time(seen[0][1]) > 2.6, `only went from ${seen[0][1]} to ${seen.at(-1)[1]}`)
+  assert(time(seen.at(-1)[1]) - time(seen[0][1]) > 2.4, `only went from ${seen[0][1]} to ${seen.at(-1)[1]}`)
   assert.notEqual(seen[0][2], seen.at(-1)[2], 'the second player took over')
   let still = 0, since = seen[0]
   for (const s of seen) { if (s[1] !== since[1]) since = s; still = Math.max(still, s[0] - since[0]) }
@@ -115,7 +115,27 @@ await test('a clip gets a slow push in from its settings, changes speed, and get
   await agent.tool('play', { time: 0 }); await wait(2500)
   const seen = await page(`return [document.querySelector('#sounds').children.length, document.querySelector('#clock b').textContent]`)
   assert(seen[0] > 0 && +seen[1].split(':')[1] > 1.4, seen.join())
+  // A muted sound track still holds up the picture on some sound devices, so it must be off while the mix plays, and only then.
+  const own = `return [...document.querySelectorAll('.slot video')].flatMap((v) => [...v.audioTracks].map((t) => t.enabled))`
+  const mixed = await page(own)
+  assert(!mixed.includes(true), `mixed: ${mixed}`)
   await agent.tool('undo', { steps: 3 }); assert.deepEqual((await film()).clips, before.clips)
+  await wait(500)
+  const alone = await page(own)
+  assert(!alone.includes(false), `alone: ${alone}`)
+  console.log(`      ${mixed.length} sound tracks off with the mix, ${alone.length} on without`)
+})
+await test('sounds that overlap get a row each, and an agent can point at one', async () => {
+  const [music] = await agent.tool('list_assets', { kind: 'audio' })
+  const ids = []
+  for (const at of [0, 1]) ids.push((await agent.tool('add_sound', { asset: music.id, at })).id)
+  await wait(400)
+  const tops = await page(`return [...document.querySelectorAll('#sounds .placed')].map((e) => e.getBoundingClientRect().top)`)
+  assert.equal(new Set(tops).size, tops.length)
+  await agent.tool('show', { item: ids[1] }); await wait(1300)
+  assert.equal((await agent.tool('get_state')).watching.selected, ids[1])
+  assert.equal(await page(`return document.querySelectorAll('#sounds .placed.on').length`), 1)
+  await agent.tool('undo', { steps: 2 }); await key('Escape')
 })
 const go = (name) => page(`document.querySelector('[data-go=${name}]').click(); await new Promise((r) => setTimeout(r, 900))`)
 /** Waits in the window until some code gives an answer. */

@@ -4,7 +4,7 @@
 
 <p align="center"><img src="docs/watch.jpg" alt="A film in Workprint, with its clips below it"></p>
 
-Ask Claude Code, Codex or another agent for a film. It works in Workprint while you watch, and you can undo anything it does.
+Ask Claude Code, Codex or another agent for a film. It works in Workprint while you watch, and you can undo any edit it makes.
 
 > Put my footage on a floating 3D screen with a neon title, then cut to the astronaut for four seconds.
 
@@ -68,22 +68,23 @@ On the open internet, put HTTPS in front: `workprint serve --url https://your.ad
 
 ## What agents can do
 
-53 tools, in the same place for every agent:
+Everything you can do in the window, and more. 65 tools, in the same place for every agent:
 
 | | |
 | --- | --- |
-| Know the footage | `list_assets`, `import_assets`, `update_asset`, `remove_asset`, `look`, `inspect`, `transcribe` |
-| Films | `get_state`, `new_film`, `open_film`, `rename_film`, `delete_film`, `play`, `undo`, `redo` |
+| Know the footage | `list_assets`, `import_assets`, `update_asset`, `remove_asset`, `relink_asset`, `look`, `inspect`, `transcribe`, `cancel_transcription` |
+| Films | `get_state`, `new_film`, `open_film`, `rename_film`, `delete_film`, `duplicate`, `play`, `show`, `undo`, `redo` |
 | Cut | `edit_batch`, `set_clips`, `add_clip`, `update_clip`, `remove`, `split`, `cut_ranges` |
 | Over and under | `add_layer`, `update_layer`, `add_sound`, `update_sound`, `set_captions` |
 | Designs | `list_designs`, `get_design`, `save_design`, `delete_design`, `add_design`, `update_design` |
 | Scenes | `list_scenes`, `start_scene`, `update_scene`, `get_scene`, `save_scene`, `delete_scene`, `preview_scene`, `render_scene`, `scene_status`, `cancel_scene`, `list_environments`, `set_up_environment` |
-| Finish | `export`, `export_status`, `cancel_export`, `upload_url`, `download_url` |
-| Skills | `list_skills`, `get_skill`, `save_skill` |
+| Finish | `export`, `export_status`, `cancel_export`, `upload_url`, `download_url`, `reveal` |
+| Skills | `list_skills`, `get_skill`, `save_skill`, `delete_skill` |
+| Settings | `list_agents`, `set_agent`, `link_computer`, `unlink_computer`, `get_network`, `set_network` |
 
 ## Safety
 
-Scenes are programs that agents write, so they run shut in. They have no network, and see no files except the ones the scene names. On Linux that is done with bubblewrap, on the Mac with the system's own sandbox. Workprint listens only on its own computer until you let others in, and always needs a key. Web pages can't connect.
+Scenes are programs that agents write, so they run shut in. They have no network, and see no files except the ones the scene names. On Linux that is done with bubblewrap, on the Mac with the system's own sandbox. Workprint listens only on its own computer until you let others in, and always needs a key. Web pages can't connect. Only agents on its own computer can change who gets in, link computers, or switch agents on and off. No tool gives out the key.
 
 ## Limits
 

@@ -66,7 +66,7 @@ pub fn watch(app: Arc<App>, router: axum::Router) -> JoinHandle<()> {
             for ip in ips {
                 if open.contains_key(&ip) { continue }
                 match tokio::net::TcpListener::bind(SocketAddr::from((ip, PORT))).await {
-                    Ok(listener) => { let router = router.clone(); open.insert(ip, tokio::spawn(async move { let _ = axum::serve(listener, router).await; })); println!("Agents elsewhere can connect to http://{ip}:{PORT}/mcp"); }
+                    Ok(listener) => { let router = router.clone(); open.insert(ip, tokio::spawn(async move { let _ = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await; })); println!("Agents elsewhere can connect to http://{ip}:{PORT}/mcp"); }
                     // `--host 0.0.0.0` already covers it.
                     Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {}
                     Err(e) => trouble = Some(format!("Can't listen on {ip}: {e}")),
@@ -87,6 +87,13 @@ pub fn reached(headers: &axum::http::HeaderMap) -> Option<String> {
     // `tailscale serve` and other proxies say when they were asked over https.
     let safe = text("x-forwarded-proto").is_some_and(|p| p.eq_ignore_ascii_case("https"));
     Some(format!("{}://{host}", if safe { "https" } else { "http" }))
+}
+
+/// Whether a request comes from this computer. One that came through a proxy counts as from elsewhere.
+pub fn nearby(from: Option<SocketAddr>, headers: &axum::http::HeaderMap) -> bool {
+    let passed_on = ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "forwarded", "via"].iter().any(|h| headers.contains_key(*h));
+    let to_here = reached(headers).is_some_and(|to| ["http://127.0.0.1:", "http://localhost:", "http://[::1]:"].iter().any(|h| to.starts_with(h)));
+    from.is_some_and(|a| a.ip().is_loopback()) && to_here && !passed_on
 }
 
 /// Point the links in an answer at the address the agent used.
@@ -174,7 +181,6 @@ impl SessionStore for Sessions {
 }
 
 /// Make a new key. Everything elsewhere has to join again; agents here read it for themselves.
-#[cfg(feature = "desktop")]
 pub fn new_key(app: &App) -> Result<()> {
     let file = home().join("token");
     let key: String = (0..4).map(|_| crate::store::new_id("")).collect();
@@ -205,6 +211,11 @@ mod tests {
         assert_eq!(ask(&[("host", "100.1.2.3:47800")]).unwrap(), "http://100.1.2.3:47800");
         assert_eq!(ask(&[("host", "mac.tail1.ts.net"), ("x-forwarded-proto", "https")]).unwrap(), "https://mac.tail1.ts.net");
         assert_eq!(ask(&[("host", "a' ; rm")]), None);
+        let near = |from: &str, list: &[(&'static str, &str)]| { let mut h = axum::http::HeaderMap::new(); for (k, v) in list { h.insert(*k, v.parse().unwrap()); } nearby(Some(from.parse().unwrap()), &h) };
+        assert!(near("127.0.0.1:5", &[("host", "127.0.0.1:47800")]));
+        assert!(!near("100.90.80.70:5", &[("host", "127.0.0.1:47800")]), "the name it used proves nothing");
+        assert!(!near("127.0.0.1:5", &[("host", "mac.tail1.ts.net")]));
+        assert!(!near("127.0.0.1:5", &[("host", "127.0.0.1:47800"), ("x-forwarded-for", "100.90.80.70")]));
         let there = readdress(json!({"url": "http://127.0.0.1:47800/put/x", "how": "curl 'http://127.0.0.1:47800/put/x'"}), "http://127.0.0.1:47800", "http://h:1");
         assert_eq!(there, json!({"url": "http://h:1/put/x", "how": "curl 'http://h:1/put/x'"}));
     }

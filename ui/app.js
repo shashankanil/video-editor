@@ -114,6 +114,24 @@ function go(page) {
   draw()
 }
 
+/** An agent takes the user to something. */
+async function show({ page, item, full: fill }) {
+  if (page === 'watch') {
+    if (watching) watch(null, undefined, false); else go('watch')
+    if (item) {
+      const i = film().clips.findIndex((c) => c.id === item), o = i < 0 ? placed(item) : null, at = o ? o.at : starts()[i], long = o ? lasts(o) : lengthOf(film().clips[i])
+      // Things fade in, so the start of one often shows nothing.
+      if (!player.playing && (player.time < at + .5 || player.time > at + long - .5)) player.seek(at + Math.min(long / 2, 2))
+      choose(item)
+    }
+  } else if (page) {
+    openDesign = page === 'designs' ? item : null; openScene = page === 'scenes' ? item : null; skill = page === 'agents' ? item : null; tryValues = {}
+    if (page === 'assets') { query = item ? asset(item).name : ''; kind = ''; $('find').value = query }
+    go(page)
+  }
+  if (fill !== null && fill !== undefined && fill !== document.body.classList.contains('full')) { if (fill && !page) go('watch'); full(fill) }
+}
+
 // ---- Watch
 
 function watch(id, time, play = true) {
@@ -133,13 +151,16 @@ function parts() {
   return { width: a.width || 16, height: a.height || 9, layers: [], clips: [{ id: 'whole', asset: a.id, start: 0, end: a.duration, fill: false }] }
 }
 /** Films with music, fades or changed speeds are mixed into one sound, the same one that exports get. */
-let mixes = 0
+let mixes = 0, mixOf = null
 async function mixSound() {
   const mine = ++mixes
-  player.sound(null)
+  // The last mix of this film stays until the new one is ready, so nothing is loaded again without need.
+  if (watching || !film().clips.length || film().id !== mixOf) player.sound(null)
   if (watching || !film().clips.length) return
   const name = await invoke('run', { name: 'mix', args: {} }).catch((e) => { toast(`The sound can't be mixed: ${e}`, { bad: true }) })
-  if (mine === mixes && name) player.sound(`media://localhost/mix/${name}`)
+  if (mine !== mixes) return
+  mixOf = film().id
+  player.sound(name ? `media://localhost/mix/${name}` : null)
 }
 
 function layout() {
@@ -200,6 +221,18 @@ function pictures(id, start, end, wide) {
   return Array.from({ length: count }, (_, i) => h('img', { src: still(id, Math.floor(start + (end - start) * Math.min(1, (i * each) / wide))), alt: '', draggable: false, style: { width: `${each}px` } }))
 }
 
+let rowCount = 0
+/** Things that play at the same time get a row each, so none hides another. */
+function rowsOf(list) {
+  const rows = []
+  for (const o of [...list].sort((a, b) => a.at - b.at)) {
+    const row = rows.find((r) => r.end <= o.at + .01) ?? (rows.push({ items: [] }), rows.at(-1))
+    row.items.push(o)
+    row.end = o.at + lasts(o)
+  }
+  return rows.map((r) => r.items)
+}
+
 function drawStrip() {
   const w = width(), f = film(), clips = $('clips'), lane = $('lane'), sounds = $('sounds')
   if (!w) return
@@ -221,10 +254,12 @@ function drawStrip() {
       h('div.edge.l', { onpointerdown: (e) => trim(e, c, i, 0) }), h('div.edge.r', { onpointerdown: (e) => trim(e, c, i, 1) }))
   }), ...f.clips.flatMap((c, i) => c.join && i ? [h(`div.join.${c.join.kind}`, { style: { left: `${from[i] * per}px` } })] : []))
   const words = (o) => design(o.design).fields.filter((f) => f.kind === 'text').map((f) => o.values[f.key]).find(Boolean) ?? design(o.design).name
-  const row = (kind, list, name) => list.length ? [h('div.row-of', {}, ...list.map((o) => h(`div.placed.${kind}${o.id === chosen ? '.on' : ''}`, { title: name(o), style: { left: `${o.at * per}px`, width: `${Math.max(3, lasts(o) * per - 2)}px` }, onpointerdown: (e) => movePlaced(e, o, per) }, name(o))))] : []
+  const row = (kind, list, name) => rowsOf(list).map((list) => h('div.row-of', {}, ...list.map((o) => h(`div.placed.${kind}${o.id === chosen ? '.on' : ''}`, { title: name(o), style: { left: `${o.at * per}px`, width: `${Math.max(3, lasts(o) * per - 2)}px` }, onpointerdown: (e) => movePlaced(e, o, per) }, name(o)))))
   const file = (o) => asset(o.asset)?.name ?? 'Missing file'
   lane.replaceChildren(...row('design', f.overlays.filter((o) => !o.caption), words), ...row('line', f.overlays.filter((o) => o.caption), words), ...row('layer', f.layers ?? [], file))
   sounds.replaceChildren(...row('sound', f.sounds ?? [], (o) => `♪ ${file(o)}`))
+  // More rows leave less room for the picture.
+  if (rowCount !== (rowCount = lane.childElementCount + sounds.childElementCount)) layout()
 }
 /** What is placed on the film, and which tool changes it. */
 const lasts = (o) => o.duration ?? Math.min(o.end - o.start, total() - o.at)
@@ -406,7 +441,7 @@ function drawAssets() {
       ...((a.kind === 'video' || a.kind === 'image') && a.width && !gone ? [{ name: a.kind === 'video' ? 'Add all of it to the film' : 'Add to the film', act: () => act('add_clip', { asset: a.id }) }] : []),
       ...((a.kind === 'video' || a.kind === 'image') && a.width && !gone && film().clips.length ? [{ name: `Show over the film at ${clock(here(), true)}`, act: () => put('add_layer', { asset: a.id, at: here(), width: 0.3, x: 0.82, y: 0.8 }) }] : []),
       ...(a.kind === 'audio' && !gone && film().clips.length ? [{ name: 'Play under the film', act: () => put('add_sound', { asset: a.id, volume: 0.6, fade_out: 2, duck: 0.3 }) }] : []),
-      { name: 'Edit note', act: () => note(a) }, { name: 'Show in Finder', act: () => invoke('reveal', { what: a.id }).catch((e) => toast(e, { bad: true })) }, '-',
+      { name: 'Edit note', act: () => note(a) }, { name: 'Show in Finder', act: () => act('reveal', { asset: a.id }) }, { name: gone ? 'Find the file' : 'Use another file', act: () => relink(a) }, '-',
       { name: 'Remove from library', act: () => act('remove_asset', { asset: a.id }) }])
     return h(gone ? 'div.card.gone' : 'div.card', {},
       h('button.open', { disabled: gone || a.kind === 'image' || a.kind === 'model', onclick: () => watch(a.id), style: { opacity: 1 } }, h('div.thumb', {}, picture, a.duration ? h('span.length', {}, clock(a.duration)) : null), h('b', { title: a.name }, a.name), h('small', {}, gone ? 'The file has moved or been deleted' : a.note || a.tags.join(', '))), more)
@@ -421,6 +456,11 @@ function note(a) {
   const anchor = [...document.querySelectorAll('#asset-grid b')].find((b) => b.title === a.name) ?? $('find')
   menu(anchor, [input, { name: 'Save note', act: () => act('update_asset', { asset: a.id, note: input.value.trim() }) }])
   input.focus()
+}
+
+async function relink(a) {
+  const path = await window.__TAURI__.dialog.open({ title: `Choose the file for ${a.name}` })
+  if (path) act('relink_asset', { asset: a.id, path })
 }
 
 // ---- Designs
@@ -589,8 +629,8 @@ function drawScene(s) {
 // ---- Agents
 
 let known = null, skill = null, linking = null, network = null
-async function setNetwork(open = null, new_key = false) {
-  try { network = await invoke('network', { open, newKey: new_key }) } catch (error) { toast(String(error), { bad: true }) }
+async function setNetwork(change) {
+  network = await (change ? act('set_network', change) : act('get_network')) ?? network
   if (document.body.dataset.page === 'agents') drawAgents()
 }
 /** Letting agents on other computers use this Workprint. */
@@ -598,7 +638,7 @@ function networkCard() {
   const n = network
   const way = (key, name, about) => {
     const set = h('input', { type: 'checkbox', role: 'switch', checked: n[key], 'aria-label': name }), found = n.addresses.some((a) => a.way === key)
-    set.onchange = () => { set.blur(); setNetwork({ tailscale: n.tailscale, lan: n.lan, [key]: set.checked }) }
+    set.onchange = () => { set.blur(); setNetwork({ [key]: set.checked }) }
     return h('div.box.top', {}, h('div', {}, h('b', {}, name), h('small', {}, n[key] && !found ? 'On, but this Mac isn\'t connected to it now' : about)), set)
   }
   const on = n.addresses.filter((a) => a.on)
@@ -607,13 +647,15 @@ function networkCard() {
     ...on.map((a) => h('div.box', {}, h('small.address', {}, `${a.url}/mcp`), h('div.do', {},
       copyButton(`workprint join ${a.url} ${n.key}`, 'Copy for a computer with Workprint'),
       copyButton(`claude mcp add --transport http workprint ${a.url}/mcp --header "Authorization: Bearer ${n.key}"`, 'Copy for Claude Code')))),
-    on.length ? h('div.ask', {}, h('p', {}, 'What you copy holds a key. Anyone with it can edit here.'), h('button.quiet', { onclick: () => { setNetwork(null, true); toast('Made a new key. Computers that connected before have to be added again') } }, 'New key')) : null)
+    on.length ? h('div.ask', {}, h('p', {}, 'What you copy holds a key. Anyone with it can edit here.'), h('button.quiet', { onclick: () => { setNetwork({ new_key: true }); toast('Made a new key. Computers that connected before have to be added again') } }, 'New key')) : null)
 }
 const setups = {}
-async function syncAgents(change = {}) {
-  try { known = await invoke('agents', change) } catch (error) { toast(String(error), { bad: true }); return }
+async function syncAgents(change) {
+  const found = await (change ? act('set_agent', change) : act('list_agents'))
+  if (!found) { if (document.body.dataset.page === 'agents') drawAgents(); return }
+  known = found.agents
   const fresh = known.filter((a) => a.new).map((a) => a.name)
-  if (fresh.length && !change.id) toast(`Added Workprint to ${fresh.length > 3 ? `${fresh.slice(0, 2).join(', ')} and ${fresh.length - 2} more agents` : fresh.join(' and ')}`, { button: 'See agents', act: () => go('agents') })
+  if (fresh.length && !change) toast(`Added Workprint to ${fresh.length > 3 ? `${fresh.slice(0, 2).join(', ')} and ${fresh.length - 2} more agents` : fresh.join(' and ')}`, { button: 'See agents', act: () => go('agents') })
   if (document.body.dataset.page === 'agents') drawAgents()
 }
 
@@ -624,11 +666,10 @@ function machineCard(m) {
       now ? h('small', {}, `${now.step ?? 'Starting'} ${Math.round((now.progress ?? 0) * 100)}%`)
         : e.ready ? h('small', {}, 'Ready') : e.can_set_up ? h('button', { onclick: async () => {
           setups[key] = {}; drawAgents()
-          try { await invoke('set_up', { id: m.id, engine: e.engine }) } catch (error) { toast(String(error), { bad: true }) }
-          delete setups[key]; drawAgents()
+          if (await act('set_up_environment', { on: m.id, engine: e.engine }) === null) { delete setups[key]; drawAgents() }
         } }, `Set up (${e.download_mb} MB)`) : h('small', {}, e.reason))
   }
-  return h('div.box', {}, h('div.top', {}, h('div', {}, h('b', {}, m.name), h('small', {}, m.about?.card ?? 'No NVIDIA card')), h('button.quiet', { onclick: () => invoke('unlink', { id: m.id }) }, 'Unlink')), ...(m.about?.engines ?? []).map(row))
+  return h('div.box', {}, h('div.top', {}, h('div', {}, h('b', {}, m.name), h('small', {}, m.about?.card ?? 'No NVIDIA card')), h('button.quiet', { onclick: () => act('unlink_computer', { computer: m.id }) }, 'Unlink')), ...(m.about?.engines ?? []).map(row))
 }
 
 async function drawAgents() {
@@ -638,7 +679,7 @@ async function drawAgents() {
   const online = (name) => view.agents.some((a) => a.toLowerCase().startsWith(name.toLowerCase()))
   const rows = (known ?? []).map((a) => {
     const set = h('input', { type: 'checkbox', role: 'switch', checked: a.on, 'aria-label': `Use Workprint in ${a.name}` })
-    set.onchange = () => { set.blur(); syncAgents({ id: a.id, on: set.checked }) }
+    set.onchange = () => { set.blur(); syncAgents({ agent: a.id, on: set.checked }) }
     return h('div.box.top', {}, h('div', {}, h('b', {}, a.name), h(a.trouble ? 'small.wrong' : 'small', {}, a.trouble ?? (!a.on ? 'Off' : online(a.name) ? 'Connected' : 'Ready. New sessions have Workprint'))), a.on && online(a.name) ? h('i.lamp.on') : null, set)
   })
   const target = h('input', { placeholder: 'me@computer', 'aria-label': 'SSH address', disabled: !!linking })
@@ -646,19 +687,19 @@ async function drawAgents() {
     const ssh = target.value.trim()
     if (!ssh) return target.focus()
     linking = ssh; target.blur(); drawAgents()
-    try { await invoke('link', { ssh }) } catch (error) { toast(String(error), { bad: true }) }
+    await act('link_computer', { ssh })
     linking = null; drawAgents()
   }
   target.onkeydown = (e) => { if (e.key === 'Enter') add() }
   const others = view.agents.filter((a) => !(known ?? []).some((k) => a.toLowerCase().startsWith(k.name.toLowerCase())))
   $('agents').replaceChildren(
     h('div', {},
-      h('section', {}, h('h2', {}, 'Your agents'), h('p', {}, 'Workprint adds itself to the agents on this Mac. They work in their own app and edit the film here while you watch. You can undo anything they do.'),
+      h('section', {}, h('h2', {}, 'Your agents'), h('p', {}, 'Workprint adds itself to the agents on this Mac. They work in their own app and edit the film here while you watch. You can undo any edit they make.'),
         h('div.list', {}, ...rows, ...others.map((a) => h('div.box.top', {}, h('div', {}, h('b', {}, a), h('small', {}, 'Connected')), h('i.lamp.on')))),
         known && !known.length ? h('p', {}, 'No agents found on this Mac.') : null),
       h('section', {}, h('h2', {}, 'Try asking'), ...['Make a 30 second film from the clips in my Movies folder.', 'Put my footage on a floating 3D screen with a neon title.', 'Cut everything where nothing happens, then export it.'].map((t) => h('div.ask', {}, h('p', {}, t), copyButton(t))))),
     h('div', {}, ...(open
-      ? [h('section', {}, h('div', {}, h('button', { onclick: () => { skill = null; drawAgents() } }, 'Back')), h('pre', {}, open.text))]
+      ? [h('section', {}, h('div', {}, h('button', { onclick: () => { skill = null; drawAgents() } }, 'Back'), open.own ? h('button.quiet', { onclick: async () => { if (await act('delete_skill', { skill: open.name }) !== null) { skill = null; drawAgents() } } }, 'Delete skill') : null), h('pre', {}, open.text))]
       : [network ? networkCard() : null, h('section', {}, h('h2', {}, 'Render elsewhere'), h('p', {}, 'Link a Linux computer to render Blender and CUDA scenes on it. It needs Workprint installed, and your SSH key.'),
           ...view.machines.map(machineCard),
           h('div.ask', {}, target, h('button', { disabled: !!linking, onclick: add }, linking ? 'Linking' : 'Link'))),
@@ -687,7 +728,7 @@ function drawExport(now) {
   const b = $('export'), running = now.state === 'running'
   b.disabled = !film().clips.length
   b.textContent = running ? 'Cancel export' : 'Export'
-  b.classList.toggle('busy', running)
+  b.classList.toggle('running', running)
   b.title = running ? now.step : ''
   b.style.setProperty('--done', running ? now.progress : 0)
 }
@@ -702,7 +743,7 @@ function update(next) {
   if (!watching && sound(film()) !== before?.[1]) mixSound()
   // Leave a form alone while it is being filled in.
   if (document.body.dataset.page !== 'designs' || !openDesign || !design(openDesign)) draw()
-  if (was === 'running' && view.export.state === 'done') toast('Exported', { button: 'Show in Finder', act: () => invoke('reveal', { what: 'export' }) })
+  if (was === 'running' && view.export.state === 'done') toast('Exported', { button: 'Show in Finder', act: () => act('reveal') })
   if (was === 'running' && view.export.state === 'failed') toast(`Export failed: ${view.export.reason}`, { bad: true })
 }
 
@@ -738,7 +779,7 @@ $('film-name').onclick = () => {
   const name = h('input', { value: film().name, 'aria-label': 'Film name' })
   name.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') { $('menu').hidden = true; if (name.value.trim()) act('rename_film', { name: name.value.trim() }) } }
   menu($('film-name'), [name, '-', ...view.data.films.map((f) => ({ name: f.name, on: f.id === view.data.film, act: () => { player.time = 0; act('open_film', { film: f.id }) } })), '-',
-    { name: 'New film', act: () => { player.time = 0; act('new_film', { name: 'Untitled' }) } }, ...(view.data.films.length > 1 ? [{ name: 'Delete this film', act: () => act('delete_film', { film: view.data.film }) }] : [])])
+    { name: 'New film', act: () => { player.time = 0; act('new_film', { name: 'Untitled' }) } }, { name: 'Make a copy of this film', act: () => act('duplicate', { id: view.data.film }) }, ...(view.data.films.length > 1 ? [{ name: 'Delete this film', act: () => act('delete_film', { film: view.data.film }) }] : [])])
 }
 for (const b of document.querySelectorAll('nav button')) b.onclick = () => { if (b.dataset.go === 'agents') setNetwork()
   openDesign = openScene = null; arriving = matchMedia('(prefers-reduced-motion: reduce)').matches ? null : 0; go(b.dataset.go); arriving = null }
@@ -775,21 +816,32 @@ player.addEventListener('time', () => {
   const text = `${clock(player.time, true)}/${clock(total(), true)}`
   if (text !== shown) { shown = text; const [a, b] = text.split('/'); $('clock').replaceChildren(h('b', {}, a), ` / ${b}`) }
 })
-// The picture's own light, spilling out around it.
+// The picture's own light, spilling out around it. It comes from stills, because copying a playing video can make the whole window wait for seconds.
 const aura = $('aura').getContext('2d', { alpha: false })
+let light = null, lightOf = ''
+/** A still of about what is showing now. */
+function nearby() {
+  if (watching) return asset(watching)?.kind === 'video' ? still(watching, 2 * Math.floor(player.time / 2)) : null
+  const from = starts(), i = from.findLastIndex((t) => t <= player.time + .001), c = film().clips[i], a = c && asset(c.asset)
+  if (!a) return null
+  return a.kind === 'image' ? source(a.id) : still(a.id, 2 * Math.floor((c.start + (player.time - from[i]) * (c.speed ?? 1)) / 2))
+}
 setInterval(() => {
-  if (document.hidden || document.body.dataset.page !== 'watch' || document.body.classList.contains('full')) return
-  const now = player.now
-  if (now && (now.readyState > 1 || now.naturalWidth)) { aura.globalAlpha = .35; aura.drawImage(now, 0, 0, 32, 18) }
+  if (!view || document.hidden || document.body.dataset.page !== 'watch' || document.body.classList.contains('full')) return
+  const next = nearby()
+  if (next && next !== lightOf) { lightOf = next; const picture = new Image(); picture.onload = () => { light = picture }; picture.src = next }
+  if (light) { aura.globalAlpha = .35; aura.drawImage(light, 0, 0, 32, 18) }
 }, 120)
 // Tell agents what the user is looking at.
-setInterval(() => view && invoke('watching', { now: { showing: document.body.dataset.page === 'watch' ? watching ? { asset: watching, name: asset(watching).name } : 'the film' : document.body.dataset.page, time: +player.time.toFixed(2), playing: player.playing, selected: chosen } }), 1000)
+const report = () => view && invoke('watching', { now: { showing: document.body.dataset.page === 'watch' ? watching ? { asset: watching, name: asset(watching).name } : 'the film' : document.body.dataset.page, time: +player.time.toFixed(2), playing: player.playing, muted: player.muted, full_screen: document.body.classList.contains('full'), selected: chosen, open: { designs: openDesign, scenes: openScene, agents: skill }[document.body.dataset.page] ?? undefined } })
+setInterval(report, 1000)
+await listen('report', report)
 
 new ResizeObserver(() => { if (view) { if (document.body.dataset.page === 'watch') { layout(); drawStrip() } for (const l of loops) l.fit() } }).observe(document.body)
 
 await listen('changed', (e) => update(e.payload))
 await listen('exporting', (e) => { if (view) { view.export = e.payload; drawExport(e.payload) } })
-await listen('did', ({ payload: { who, text } }) => { if (who || text.startsWith('Rendered')) toast(who ? `${who}: ${text}` : text, /^(Undid|Redid|Rendered|Added .* library|Saved)/.test(text) ? { agent: true } : { agent: true, button: 'Undo', act: () => act('undo') }) })
+await listen('did', ({ payload: { who, text, undo } }) => { if (who || text.startsWith('Rendered')) toast(who ? `${who}: ${text}` : text, !undo ? { agent: true } : { agent: true, button: 'Undo', act: () => act('undo') }) })
 await listen('rendering', ({ payload: { scene: id, now } }) => {
   if (!view) return
   const before = view.rendering[id]?.state
@@ -798,8 +850,16 @@ await listen('rendering', ({ payload: { scene: id, now } }) => {
   for (const bar of document.querySelectorAll(`[data-scene="${id}"]`)) bar.style.width = `${now.progress * 100}%`
   for (const step of document.querySelectorAll(`[data-step="${id}"]`)) step.textContent = now.step
 })
-await listen('setup', ({ payload: { machine, engine, now } }) => { if (now?.state === 'running') { setups[`${machine}/${engine}`] = now; if (document.body.dataset.page === 'agents') drawAgents() } })
-await listen('play', ({ payload: p }) => { watch(p.asset ?? null, p.time ?? undefined, false); if (!p.paused) player.play() })
+await listen('setup', ({ payload: { machine, engine, now } }) => { if (now?.state === 'running') setups[`${machine}/${engine}`] = now; else delete setups[`${machine}/${engine}`]; if (document.body.dataset.page === 'agents') drawAgents() })
+await listen('agents', ({ payload }) => { known = payload; if (document.body.dataset.page === 'agents') drawAgents() })
+await listen('network', ({ payload }) => { network = payload; if (document.body.dataset.page === 'agents') drawAgents() })
+await listen('show', ({ payload }) => show(payload))
+await listen('play', ({ payload: p }) => {
+  if (p.muted !== undefined && p.muted !== player.muted) mute()
+  // Only a pause, or only the sound: stay where they are.
+  if (p.asset === undefined && p.time === undefined && (p.paused || p.muted !== undefined)) { if (p.paused) player.pause(); else if (p.paused === false) player.play(); return }
+  watch(p.asset ?? null, p.time ?? undefined, false); if (!p.paused) player.play()
+})
 await listen('opened', (e) => opened(e.payload, !e.payload.dropped || document.body.dataset.page === 'watch'))
 await listen('trouble', (e) => toast(e.payload, { bad: true }))
 await listen('tauri://drag-enter', () => document.body.classList.add('dropping'))

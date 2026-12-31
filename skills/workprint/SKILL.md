@@ -20,6 +20,7 @@ Start with `get_state`. Then read the guide for the job with `get_skill`:
 | Simulations and heavy pixel work on an NVIDIA card | `cuda` |
 | Workprint is on another computer, or something can't render here | `remote` |
 | Check and export | `finish` |
+| Films and versions, moved files, what the user sees, agents, linked computers, network | `manage` |
 
 ## Always
 

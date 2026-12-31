@@ -1,6 +1,6 @@
 //! The Mac app: a window over the same [`App`] that agents use.
 
-use crate::{app::{App, Reply, lock}, mcp, net::{self, Open}, render::{Page, Renderer}, store::Engine, web::{self, Served}};
+use crate::{app::{App, Reply}, mcp, render::{Page, Renderer}, web::{self, Served}};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 #[cfg(debug_assertions)]
@@ -34,41 +34,8 @@ fn answered(app: Shared, number: u64, value: Option<Value>, error: Option<String
 #[tauri::command]
 fn skills(app: Shared) -> Result<Value, String> { Ok(json!(app.list_skills().map_err(|e| e.to_string())?)) }
 
-/// The agents on this Mac. `id` and `on` turn one on or off first.
-#[tauri::command(async)]
-fn agents(id: Option<String>, on: Option<bool>) -> Result<Value, String> {
-    crate::agents::sync(id.as_deref().zip(on)).map(|a| json!(a)).map_err(|e| format!("{e:#}"))
-}
-
 #[tauri::command(async)]
 fn engines() -> Value { crate::scenes::environments() }
-
-/// Only the window may link computers, because that uses the user's own SSH keys.
-#[tauri::command]
-async fn link(app: Shared<'_>, ssh: String) -> Result<Value, String> { app.inner().link_machine(ssh.trim().into()).await.map(|m| json!(m)).map_err(|e| format!("{e:#}")) }
-#[tauri::command]
-fn unlink(app: Shared, id: String) -> Result<(), String> { app.unlink_machine(&id).map_err(|e| e.to_string()) }
-#[tauri::command]
-async fn set_up(app: Shared<'_>, id: String, engine: Engine) -> Result<(), String> { app.inner().set_up_machine(&id, engine).await.map_err(|e| format!("{e:#}")) }
-
-/// Who may connect from other computers. Only the user can change it.
-#[tauri::command]
-fn network(app: Shared, open: Option<Open>, new_key: bool) -> Result<Value, String> {
-    if let Some(open) = open { open.keep().map_err(|e| e.to_string())?; }
-    if new_key { net::new_key(&app).map_err(|e| e.to_string())?; }
-    Ok(net::about(&lock(&app.token)))
-}
-
-/// Show a file the app made, an asset, or the skills folder in Finder.
-#[tauri::command]
-fn reveal(app: Shared, what: String) -> Result<(), String> {
-    let path = match what.as_str() {
-        "skills" => app.folder.join("skills").join("workprint"),
-        "export" => match app.view()["export"]["path"].as_str() { Some(p) => PathBuf::from(p), None => return Err("nothing has been exported".into()) },
-        id => app.asset_file(id).ok_or("no such asset")?.0,
-    };
-    std::process::Command::new("/usr/bin/open").arg("-R").arg(path).spawn().map(|_| ()).map_err(|e| e.to_string())
-}
 
 /// Debug builds with their own folder run `eval.js` from it, so tests can press buttons in the window.
 #[cfg(debug_assertions)]
@@ -122,7 +89,7 @@ pub fn main() {
                 let _ = handle.run_on_main_thread(move || answer.respond(response));
             });
         })
-        .invoke_handler(tauri::generate_handler![view, run, watching, answered, skills, agents, engines, link, unlink, set_up, network, reveal, tested])
+        .invoke_handler(tauri::generate_handler![view, run, watching, answered, skills, engines, tested])
         .setup(|tauri| {
             let handle = tauri.handle();
             let test = std::env::var_os("WORKPRINT_HOME").map(PathBuf::from);

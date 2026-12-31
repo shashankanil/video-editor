@@ -1,8 +1,8 @@
 //! The local MCP server that agents connect to. Every tool ends in [`App::run`], as the window's do.
 
-use crate::{app::{self, App, Folder, Reply, blocking, lock}, connector::{There, pack}, media, net, scenes::{self, Job, Progress}, store::{Engine, new_id}};
+use crate::{app::{self, App, Folder, Reply, blocking, lock}, connector::{There, pack}, manage::HERE_ONLY, media, net, scenes::{self, Job, Progress}, store::{Engine, new_id}};
 use anyhow::{Context, Result as Any, ensure};
-use axum::{Json, Router, body::Body, extract::{DefaultBodyLimit, Path, Request, State}, http::{HeaderMap, StatusCode, header}, middleware::{self, Next}, response::{IntoResponse, Response}, routing::{get, post, put}};
+use axum::{Json, Router, body::Body, extract::{ConnectInfo, DefaultBodyLimit, Extension, Path, Request, State}, http::{HeaderMap, StatusCode, header}, middleware::{self, Next}, response::{IntoResponse, Response}, routing::{get, post, put}};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use futures_util::StreamExt;
 use rmcp::{
@@ -14,7 +14,7 @@ use rmcp::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{borrow::Cow, collections::HashMap, path::PathBuf, sync::{Arc, LazyLock, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, time::Instant};
+use std::{borrow::Cow, collections::HashMap, net::SocketAddr, path::PathBuf, sync::{Arc, LazyLock, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, time::Instant};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 pub const PORT: u16 = 47800;
@@ -25,7 +25,8 @@ Scenes are videos you make with code: three.js, shaders, Blender or CUDA. Render
 You can't hear or watch video. Use look to see frames, before and after you change something; transcribe and inspect to know what is said, how loud it is, and where it is silent or the shot changes. \
 Put related changes in one edit_batch, so the user can undo them together. \
 Source files are never changed, and every edit can be undone. \
-Read the matching guide with get_skill first: first-cut, tighten, sound, finish, designs, scenes, blender, cuda, remote.";
+Read the matching guide with get_skill first: first-cut, tighten, sound, finish, designs, scenes, blender, cuda, remote. \
+Everything the user can do in the window, you can do too, settings included; the manage guide says how.";
 
 /// Name, description, schema properties, required ones, and whether it only reads.
 type Spec = (&'static str, &'static str, Value, &'static [&'static str], bool);
@@ -42,7 +43,7 @@ pub fn known_fields(name: &str, args: &Value) -> Any<()> {
         all.insert("a clip", specs().iter().find(|s| s.0 == "set_clips").map(|s| own(&s.2["clips"]["items"]["properties"])).unwrap_or_default());
         all
     });
-    let known = KNOWN.get(name).with_context(|| format!("there is no edit called {name}"))?;
+    let known = KNOWN.get(name).with_context(|| format!("there is no tool called {name}"))?;
     for key in args.as_object().into_iter().flat_map(|a| a.keys()).filter(|k| *k != "edit") { ensure!(known.contains(key), "{name} has no {key}; it has: {}", known.join(", ")); }
     if name == "set_clips" { for clip in args["clips"].as_array().into_iter().flatten() { known_fields("a clip", clip)?; } }
     Ok(())
@@ -75,18 +76,23 @@ fn specs() -> Vec<Spec> {
     let field = json!({"type": "object", "required": ["key", "label", "kind", "default"], "properties": {
         "key": text("Used as {{key}} in the HTML"), "label": text("Shown to the user"), "kind": {"type": "string", "enum": ["text", "color", "image"]}, "default": text("Starting value")}});
     vec![
-        ("get_state", "The open film: each clip and where it is, the layers, designs, sounds and subtitles on it. Also the other films, and what the user is watching. Settings left at their usual value aren't listed.", json!({}), &[], true),
-        ("list_assets", "The library of videos, sounds, images and 3D models.", json!({"query": text("Match names, notes and tags"), "kind": {"type": "string", "enum": ["video", "audio", "image", "model"]}}), &[], true),
+        ("get_state", "The open film: each clip and where it is, the layers, designs, sounds and subtitles on it. Also the other films, what the user is watching, and the last changes undo would take back. Settings left at their usual value aren't listed.", json!({"film": text("Read another film without opening it, by its id")}), &[], true),
+        ("list_assets", "The library of videos, sounds, images and 3D models. missing means the file has moved or been deleted; relink_asset fixes that.", json!({"query": text("Match names, notes and tags"), "kind": {"type": "string", "enum": ["video", "audio", "image", "model"]}}), &[], true),
         ("import_assets", "Add files, or folders of files, to the library. They stay where they are. After `workprint join`, files on your computer are sent to Workprint's. If you reached Workprint by its web address, use upload_url instead.", json!({"paths": {"type": "array", "items": {"type": "string"}, "description": "Absolute paths"}}), &["paths"], false),
         ("update_asset", "Rename an asset in the library, or note what is in it. Notes and tags are searchable.", json!({"asset": text("Asset id"), "name": text("New name"), "note": text("What the file shows"), "tags": {"type": "array", "items": {"type": "string"}}}), &["asset"], false),
         ("remove_asset", "Take an asset out of the library. The file is not deleted.", json!({"asset": text("Asset id")}), &["asset"], false),
+        ("relink_asset", "Point an asset at another file: it moved, or there is a better copy. Everything that uses it stays as it is. Undo doesn't cover this; relink it back instead.", json!({"asset": text("Asset id"), "path": text("Absolute path, on Workprint's computer")}), &["asset", "path"], false),
         ("look", "See frames. Give an asset id to see the source file, or leave it out to see the finished film with everything on it. At most 12 times per call.", json!({"asset": text("Asset id"), "times": {"type": "array", "items": {"type": "number"}, "maxItems": 12, "description": "Seconds"}}), &["times"], true),
         ("inspect", "Know what you can't hear. Give an asset id for a file (times are in the file), or leave it out for the film (film times, ready for cut_ranges). loudness: LUFS and peak of the whole file or film. silence: where nothing is said or heard, in clips that have sound. In the film, music with duck is not counted. waveform: levels in dB. shots: where a file's picture cuts. speech: what is said and when, after transcribe.", json!({"asset": text("Asset id"), "want": {"type": "array", "minItems": 1, "items": {"type": "string", "enum": ["loudness", "silence", "waveform", "shots", "speech"]}}, "from": num("Only from here"), "to": num("Only up to here"), "least": num("Shortest silence, 0.4 s if left out"), "under": num("What counts as silent, in dB. Left out, it is worked out from the recording"), "words": {"type": "boolean", "description": "Speech word by word as [start, end, word], for exact cuts"}}), &["want"], true),
         ("transcribe", "Turn speech into text with times, on Workprint's own computer. The first time it downloads 190 MB; tell the user. Waits 40 seconds at most. Still running? Call it again. Then read it with inspect.", json!({"assets": {"type": "array", "items": {"type": "string"}, "description": "Asset ids; the film's clips if left out. Name a voice-over yourself"}, "language": text("A code such as en or hi, if it guessed wrong")}), &[], false),
-        ("play", "Control what the user sees. Opens an asset, or the film if no asset is given.", json!({"asset": text("Asset id"), "time": num("Go to this time first"), "paused": {"type": "boolean", "description": "Go there without playing"}}), &[], false),
+        ("cancel_transcription", "Stop transcribing.", json!({}), &[], false),
+        ("play", "Play or pause for the user. Opens an asset, or the film if no asset is given.", json!({"asset": text("Asset id"), "time": num("Go to this time first"), "paused": {"type": "boolean", "description": "Go there without playing. With nothing else it is a pause"}, "muted": {"type": "boolean", "description": "The window's own sound, for the user's ears only"}}), &[], false),
+        ("show", "Take the user to a page or a thing in the window: a clip or something placed on the open film (it is selected, with its settings), a design, a scene, an asset, or a skill.", json!({"page": {"type": "string", "enum": ["watch", "assets", "designs", "scenes", "agents"]}, "item": text("Its id, or a skill's name. The page follows from it"), "full_screen": {"type": "boolean", "description": "The film fills the screen, or not"}}), &[], false),
+        ("reveal", "Show a file in Finder: an asset, or the last export if no asset is given. Only on a Mac.", json!({"asset": text("Asset id")}), &[], false),
         ("new_film", "Start a new, empty film and open it.", json!({"name": text("Name")}), &["name"], false),
         ("open_film", "Open another film.", json!({"film": text("Film id")}), &["film"], false),
         ("rename_film", "Rename the open film.", json!({"name": text("Name")}), &["name"], false),
+        ("duplicate", "Copy a film, a design or a scene. A film's copy opens, so you can try another version and leave the first alone. A copy of a built-in design can be changed.", json!({"id": text("Id of the film, design or scene"), "name": text("Name of the copy")}), &["id"], false),
         ("delete_film", "Delete a film. The files in it stay in the library.", json!({"film": text("Film id")}), &["film"], false),
         ("edit_batch", "Make several changes as one, all or nothing, with one undo. Each has \"edit\" (the name of any tool here that changes the film, a design or a scene) and that tool's arguments: [{\"edit\": \"add_clip\", \"asset\": \"a1\"}, {\"edit\": \"update_clip\", \"clip\": \"$0\", \"speed\": 2}]. $0 is the id the first one made, $1 the second; an edit that makes several things has none. They happen in order, so times are those after the edits before it.", json!({"edits": {"type": "array", "minItems": 1, "maxItems": 500, "items": {"type": "object", "required": ["edit"], "properties": {"edit": {"type": "string"}}}}}), &["edits"], false),
         ("set_clips", "Replace every clip in the film with this list, in order. Best for a first cut.", json!({"clips": {"type": "array", "items": {"type": "object", "required": ["asset"], "additionalProperties": false, "properties": with_look(json!({"asset": text("Video or image asset id"), "start": num("Start in the source"), "end": num("End in the source; for an image, how long it shows")}))}}}), &["clips"], false),
@@ -117,7 +123,13 @@ fn specs() -> Vec<Spec> {
         ("scene_status", "Waits for a scene's rendering, 40 seconds at most, and gives the asset id when it is done. Still running? Call it again; never sleep.", json!({"scene": text("Scene id")}), &["scene"], true),
         ("cancel_scene", "Stop rendering a scene.", json!({"scene": text("Scene id")}), &["scene"], false),
         ("list_environments", "Which engines (three, shader, blender, cuda) are ready here and on linked computers, and how setting one up is going.", json!({}), &[], true),
-        ("set_up_environment", "Download and install what an engine needs on Workprint's computer, in Workprint's own folder. Tell the user the size first. Returns at once; follow it with list_environments.", json!({"engine": engine}), &["engine"], false),
+        ("set_up_environment", "Download and install what an engine needs, in Workprint's own folder. Tell the user the size first. Returns at once; follow it with list_environments.", json!({"engine": engine, "on": text("A linked computer's name; Workprint's own if left out")}), &["engine"], false),
+        ("link_computer", "Link a computer that renders scenes, like one with an NVIDIA card. It needs Workprint installed, and the user's SSH key must already open it. Call it again to refresh what it can do. Only when the user asks.", json!({"ssh": text("What the user types after ssh, like me@computer")}), &["ssh"], false),
+        ("unlink_computer", "Stop using a linked computer. Nothing on it changes.", json!({"computer": text("Its name, from list_environments")}), &["computer"], false),
+        ("list_agents", "The agents on Workprint's computer: whether Workprint is on in each, what went wrong if it couldn't be added, and which are connected. An agent installed since is added.", json!({}), &[], false),
+        ("set_agent", "Turn Workprint on or off in one agent on this computer, by writing or removing it in that agent's settings. New sessions notice. Only when the user asks.", json!({"agent": text("Agent id, from list_agents"), "on": {"type": "boolean"}}), &["agent", "on"], false),
+        ("get_network", "Whether agents on other computers can connect, and at which addresses.", json!({}), &[], true),
+        ("set_network", "Let agents on other computers in, or shut them out. Only when the user asks, because whoever has the key can edit here. Tell them which you turned on.", json!({"tailscale": {"type": "boolean", "description": "The user's own computers on Tailscale; encrypted"}, "lan": {"type": "boolean", "description": "The home or office network. Others on it could read what is sent"}, "new_key": {"type": "boolean", "description": "Make a new key. Every other computer has to join again"}}), &[], false),
         ("upload_url", "When you are on a different computer from Workprint: get a link to send it a file with curl.", json!({"name": text("File name with its ending, like beach.mp4")}), &["name"], false),
         ("download_url", "When you are on a different computer from Workprint: get a link to an asset, or to the last export if no asset is given, and to its .srt.", json!({"asset": text("Asset id")}), &[], false),
         ("undo", "Undo the last edit, whoever made it.", json!({"steps": {"type": "integer", "minimum": 1, "description": "How many; 1 if left out"}}), &[], false),
@@ -128,14 +140,18 @@ fn specs() -> Vec<Spec> {
         ("list_skills", "The guides to doing a job well here, and the user's own skills.", json!({}), &[], true),
         ("get_skill", "Read a skill.", json!({"skill": text("Skill name")}), &["skill"], true),
         ("save_skill", "Write a skill of the user's own, when they ask you to remember a way of working.", json!({"skill": text("Lowercase name with hyphens"), "description": text("When to use it"), "text": text("The guide, in Markdown")}), &["skill", "description", "text"], false),
+        ("delete_skill", "Delete one of the user's own skills. This can't be undone, so ask first.", json!({"skill": text("Skill name")}), &["skill"], false),
     ]
 }
+
+/// What takes something away, or changes settings that undo doesn't cover. Apps may ask the user before these.
+const CAREFUL: [&str; 11] = ["delete_film", "delete_design", "delete_scene", "delete_skill", "remove_asset", "relink_asset", "save_skill", "set_agent", "link_computer", "unlink_computer", "set_network"];
 
 fn tools() -> Vec<Tool> {
     specs().into_iter().map(|(name, about, properties, required, reads)| {
         let schema = json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false});
         let Value::Object(schema) = schema else { unreachable!() };
-        Tool::new(name, about, schema).with_annotations(ToolAnnotations::new().read_only(reads).open_world(false))
+        Tool::new(name, about, schema).with_annotations(ToolAnnotations::new().read_only(reads).destructive(CAREFUL.contains(&name)).open_world(false))
     }).collect()
 }
 
@@ -196,9 +212,11 @@ impl ServerHandler for Server {
         if matches!(self, Self::Here(_)) && !specs().iter().any(|s| s.0 == request.name) && !OLD.iter().any(|o| o.0 == request.name) {
             return Err(ErrorData::invalid_params(format!("no tool named {}", request.name), None));
         }
+        let parts = context.extensions.get::<axum::http::request::Parts>();
+        if let (Self::Here(_), Err(e)) = (self, allowed(&request.name, parts.and_then(|p| p.extensions.get::<Nearby>()))) { return Ok(CallToolResult::error(vec![ContentBlock::text(e.to_string())]).into()); }
         let args = Value::Object(request.arguments.unwrap_or_default());
         let mut reply = self.run(request.name.to_string(), args, who(context.peer.peer_info().as_ref().map(|i| &i.client_info))).await;
-        if let (Self::Here(app), Some(parts)) = (self, context.extensions.get::<axum::http::request::Parts>()) { reply = from_there(app, &parts.headers, reply); }
+        if let (Self::Here(app), Some(parts)) = (self, parts) { reply = from_there(app, &parts.headers, reply); }
         let result = match reply {
             Ok(Reply::Text(text)) => CallToolResult::success(vec![ContentBlock::text(text)]),
             Ok(Reply::Json(value)) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
@@ -236,7 +254,7 @@ impl ServerHandler for Server {
 }
 
 /// Only programs holding the token may connect, and never a web page.
-async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
+async fn guard(State(app): State<Arc<App>>, mut request: Request, next: Next) -> Response {
     if request.headers().contains_key(header::ORIGIN) { return (StatusCode::FORBIDDEN, "Web pages can't connect.").into_response(); }
     let sent = request.headers().get(header::AUTHORIZATION).map(|v| Cow::from(v.as_bytes()));
     let want = format!("Bearer {}", lock(&app.token));
@@ -244,7 +262,18 @@ async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Res
     // Links carry their own secret, and the health check tells nothing.
     let open = ["/health", "/get/", "/put/"].iter().any(|p| request.uri().path().starts_with(p));
     if !same && !open { return (StatusCode::FORBIDDEN, "That needs Workprint's key. Agents get it by running: workprint mcp").into_response(); }
+    let from = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
+    let nearby = Nearby(!app.named && net::nearby(from, request.headers()));
+    request.extensions_mut().insert(nearby);
     next.run(request).await
+}
+
+/// Whether a request comes from this computer.
+#[derive(Clone, Copy)]
+struct Nearby(bool);
+fn allowed(tool: &str, nearby: Option<&Nearby>) -> Any<()> {
+    ensure!(!HERE_ONLY.contains(&tool) || nearby.is_some_and(|n| n.0), "{tool} works only for agents on Workprint's own computer, because it decides who gets in there and what it reaches. Ask the user to do it on the Agents page there, or in a terminal with `workprint network`");
+    Ok(())
 }
 
 struct Trouble(anyhow::Error);
@@ -286,7 +315,8 @@ async fn give(file: PathBuf, headers: &HeaderMap) -> Answer<Response> {
 
 #[derive(Deserialize)]
 struct Call { name: String, #[serde(default)] args: Value, #[serde(default)] who: String }
-async fn run(State(app): State<Arc<App>>, headers: HeaderMap, Json(call): Json<Call>) -> Json<Value> {
+async fn run(State(app): State<Arc<App>>, Extension(nearby): Extension<Nearby>, headers: HeaderMap, Json(call): Json<Call>) -> Json<Value> {
+    if let Err(e) = allowed(&call.name, Some(&nearby)) { return Json(pack(Err(e))); }
     let who = if call.who.is_empty() { "Agent".into() } else { call.who };
     Json(pack(from_there(&app, &headers, app.clone().run(call.name, call.args, who).await)))
 }
@@ -413,7 +443,38 @@ pub async fn serve(app: Arc<App>, listener: tokio::net::TcpListener) -> std::io:
         .nest_service("/mcp", service)
         .layer(middleware::from_fn_with_state(app.clone(), guard));
     let others = net::watch(app, router.clone());
-    let result = axum::serve(listener, router).await;
+    let result = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await;
     others.abort();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The window asks for things by the same names, so nothing in it can be out of an agent's reach.
+    #[test]
+    fn agents_can_do_all_that_the_window_does() {
+        let page = include_str!("../../ui/app.js");
+        let known: Vec<_> = specs().into_iter().map(|s| s.0).collect();
+        let mut used = 0;
+        for call in ["act('", "put('", "name: '"] {
+            for name in page.split(call).skip(1).filter_map(|rest| rest.split('\'').next()).filter(|n| call != "name: '" || n.contains('_') && !n.contains(' ')) {
+                used += 1;
+                assert!(known.contains(&name), "the window uses {name}, which agents don't have");
+            }
+        }
+        assert!(used > 30, "found only {used} calls");
+        // What is left is drawing, and reading what other tools give.
+        let desktop = include_str!("desktop.rs");
+        let commands = desktop.split("generate_handler![").nth(1).unwrap().split(']').next().unwrap();
+        assert_eq!(commands, "view, run, watching, answered, skills, engines, tested");
+    }
+    #[test]
+    fn only_agents_here_decide_who_gets_in() {
+        for tool in HERE_ONLY {
+            assert!(specs().iter().any(|s| s.0 == tool));
+            assert!(allowed(tool, Some(&Nearby(true))).is_ok() && allowed(tool, Some(&Nearby(false))).is_err() && allowed(tool, None).is_err());
+        }
+        assert!(allowed("add_clip", Some(&Nearby(false))).is_ok());
+    }
 }

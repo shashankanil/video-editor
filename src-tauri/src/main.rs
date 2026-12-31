@@ -5,6 +5,7 @@ mod connector;
 mod desktop;
 mod inspect;
 mod machines;
+mod manage;
 mod mcp;
 mod media;
 mod mix;
@@ -24,6 +25,12 @@ fn wait<T>(work: impl Future<Output = T>) -> T {
 }
 
 fn main() {
+    // A build for trying things out must never touch the user's own library, or their agents' settings.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("WORKPRINT_HOME").is_none() {
+        // SAFETY: nothing else is running yet.
+        unsafe { std::env::set_var("WORKPRINT_HOME", std::env::temp_dir().join("workprint-dev")); }
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("mcp") => wait(mcp::connector()),
