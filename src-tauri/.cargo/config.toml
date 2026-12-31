@@ -1,0 +1,4 @@
+# The speech engine would otherwise be built for the exact processor it is built on, and stop on older ones.
+[env]
+GGML_NATIVE = "OFF"
+GGML_CPU_ARM_ARCH = "armv8.4-a+dotprod+fp16"

@@ -1,6 +1,6 @@
 [package]
 name = "workprint"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 publish = false
 description = "A light video player that AI agents can edit in"
@@ -26,15 +26,19 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 rmcp = { version = "3.17", features = ["server", "transport-streamable-http-server", "transport-io", "skills-fs"] }
 base64 = "0.22"
 getrandom = "0.3"
+if-addrs = "0.13"
+async-trait = "0.1"
 include_dir = "0.7"
 sha2 = "0.10"
 tempfile = "3"
 toml_edit = "0.25"
 jsonc-parser = { version = "0.35", features = ["cst"] }
+whisper-rs = "0.16"
 ureq = { version = "3", features = ["json"] }
 zip = { version = "6", default-features = false, features = ["deflate"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", features = ["metal"] }
 objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = "0.3"
@@ -47,7 +51,11 @@ objc2-core-image = { version = "0.3", features = ["objc2-core-video"] }
 objc2-core-video = "0.3"
 objc2-web-kit = "0.3"
 
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+png = "0.18"
+
 [profile.dev]
+opt-level = 1
 debug = 0
 incremental = false
 

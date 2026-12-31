@@ -1,6 +1,6 @@
 //! What the app can do. The window calls [`App::run`] through a Tauri command, agents through MCP.
 
-use crate::{machines::Machine, media::{self, Drawn, FPS}, render::Renderer, scenes::{self, Work}, store::*};
+use crate::{machines::Machine, mcp, media::{self, Drawn, FPS, How, Quality}, mix, render::Renderer, scenes::{self, Work}, speech, store::*};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -26,7 +26,7 @@ pub enum Export {
     #[default]
     None,
     Running { step: &'static str, progress: f64 },
-    Done { path: PathBuf },
+    Done { path: PathBuf, #[serde(skip_serializing_if = "Option::is_none")] subtitles: Option<PathBuf> },
     Failed { reason: String },
 }
 
@@ -47,7 +47,8 @@ pub struct App {
     pub store: Mutex<Store>,
     pub folder: PathBuf,
     pub cache: PathBuf,
-    pub token: String,
+    /// Agents elsewhere need it. It can be changed, to shut them out.
+    pub token: Mutex<String>,
     exports: PathBuf,
     pub renderer: Renderer,
     pub work: Work,
@@ -57,13 +58,25 @@ pub struct App {
     pub passes: Mutex<BTreeMap<String, Pass>>,
     /// Where other computers reach this one.
     pub address: String,
+    /// The user said this is the address (`--url`), so links always use it.
+    pub named: bool,
     export: Mutex<Export>,
     stop: AtomicBool,
     /// Agents that have connected since the app opened.
     agents: Mutex<Vec<String>>,
     /// What the window last said it was showing.
     watching: Mutex<Value>,
+    /// Transcribing.
+    pub hearing: Mutex<speech::Hearing>,
 }
+
+/// How the user or an agent wants the film.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+struct Wish { name: Option<String>, height: Option<u32>, quality: Quality, loudness: Option<f64>, subtitles: Subtitles }
+#[derive(Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Subtitles { #[default] Drawn, File, Both }
 
 /// Where everything is kept. Tests use their own folder, so they never touch the user's library.
 pub fn home() -> PathBuf {
@@ -82,7 +95,7 @@ fn args<T: DeserializeOwned>(value: Value) -> Result<T> {
 
 /// Holds an agent's question until the work ends, so it never has to guess how long to sleep.
 /// Forty seconds stays inside every agent's own limit for a tool call.
-async fn settled(running: impl Fn() -> bool) {
+pub async fn settled(running: impl Fn() -> bool) {
     for _ in 0..200 { if !running() { return } tokio::time::sleep(std::time::Duration::from_millis(200)).await }
 }
 
@@ -98,7 +111,7 @@ macro_rules! built_in {
 pub fn built_in_designs() -> Vec<Design> {
     #[derive(Deserialize)]
     struct Head { name: String, description: String, duration: f64, fields: Vec<Field> }
-    built_in!("title", "lower-third", "caption", "chapter", "number", "quote", "logo", "end-card").into_iter().map(|(id, file)| {
+    built_in!("title", "lower-third", "caption", "chapter", "number", "quote", "logo", "end-card", "subtitle").into_iter().map(|(id, file)| {
         let (head, html) = file.split_once('\n').expect("a design file has a first line");
         let head: Head = serde_json::from_str(head.trim_start_matches("<!--").trim_end_matches("-->")).expect("a design's first line is JSON");
         Design { id: id.into(), name: head.name, description: head.description, html: html.into(), fields: head.fields, duration: head.duration, built_in: true }
@@ -108,7 +121,7 @@ pub fn built_in_designs() -> Vec<Design> {
 /// The one skill agents get: a short start, and a guide for each kind of work.
 const SKILL: &str = include_str!("../../skills/workprint/SKILL.md");
 macro_rules! guides { ($($name:literal),*) => { [$(($name, include_str!(concat!("../../skills/workprint/guides/", $name, ".md")))),*] }; }
-pub const GUIDES: [(&str, &str); 8] = guides!("first-cut", "tighten", "finish", "designs", "scenes", "blender", "cuda", "remote");
+pub const GUIDES: [(&str, &str); 9] = guides!("first-cut", "tighten", "sound", "finish", "designs", "scenes", "blender", "cuda", "remote");
 
 /// What a skill says it is for, from its first lines.
 pub fn about(text: &str) -> Option<String> {
@@ -137,7 +150,7 @@ pub fn place_skills() -> Result<PathBuf> {
     Ok(folder)
 }
 
-fn secret(file: &Path) -> Result<String> {
+pub fn secret(file: &Path) -> Result<String> {
     use std::{io::Write, os::unix::fs::OpenOptionsExt};
     if let Ok(known) = fs::read_to_string(file) && known.len() >= 32 { return Ok(known); }
     let token: String = (0..4).map(|_| new_id("")).collect();
@@ -152,13 +165,19 @@ impl App {
         fs::create_dir_all(&folder)?;
         fs::create_dir_all(&cache)?;
         place_skills()?;
+        let mut store = Store::open(folder.join("library.json"), built_in_designs())?;
+        // Before 0.4, pictures were kept without their size.
+        for old in fs::read_dir(folder.join("uploads")).into_iter().flatten().flatten().filter(|f| f.file_name().to_string_lossy().starts_with("part-")) { let _ = fs::remove_dir_all(old.path()); }
+        // Sound that was being read when Workprint closed.
+        for old in fs::read_dir(cache.join("sound")).into_iter().flatten().flatten().filter(|f| { let n = f.file_name(); let n = n.to_string_lossy(); n.starts_with("once") || n.contains(".part") }) { let _ = fs::remove_file(old.path()); }
+        for a in store.data.assets.iter_mut().filter(|a| a.kind == Kind::Image && a.width == 0) { if let Ok(new) = media::probe(&a.path) { (a.width, a.height) = (new.width, new.height); } }
         Ok(Self {
-            store: Mutex::new(Store::open(folder.join("library.json"), built_in_designs())?),
-            token: secret(&folder.join("token"))?,
+            store: Mutex::new(store),
+            token: Mutex::new(secret(&folder.join("token"))?),
             machines: Mutex::new(fs::read(folder.join("machines.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
-            tell, renderer, exports, cache, address, folder,
+            tell, renderer, exports, cache, address, named: false, folder,
             work: Work::default(), guests: Mutex::default(), passes: Mutex::default(),
-            export: Mutex::default(), stop: AtomicBool::new(false), agents: Mutex::default(), watching: Mutex::new(Value::Null),
+            export: Mutex::default(), stop: AtomicBool::new(false), agents: Mutex::default(), watching: Mutex::new(Value::Null), hearing: Mutex::default(),
         })
     }
 
@@ -212,10 +231,12 @@ impl App {
         #[derive(Deserialize)] struct One { design: String }
         #[derive(Deserialize)] struct Named { skill: String }
         #[derive(Deserialize)] struct Which { scene: String, #[serde(default)] times: Vec<f64>, #[serde(default)] on: Option<String> }
-        #[derive(Deserialize)] struct Start { starter: String, #[serde(default)] name: Option<String>, #[serde(default)] files: BTreeMap<String, String>, #[serde(default)] values: BTreeMap<String, String> }
         #[derive(Deserialize)] struct Needs { engine: Engine }
         #[derive(Deserialize)] struct Name { name: String }
         #[derive(Deserialize)] struct Fetch { #[serde(default)] asset: Option<String> }
+        #[derive(Deserialize)] struct Steps { #[serde(default)] steps: Option<usize> }
+        #[derive(Deserialize)] struct Hear { #[serde(default)] assets: Vec<String>, #[serde(default)] language: Option<String> }
+        #[derive(Deserialize)] struct Batch { edits: Vec<Value> }
         #[derive(Deserialize)] struct NewSkill { skill: String, description: String, text: String }
         if !who.is_empty() && !lock(&self.agents).contains(&who) { self.seen(who.clone()); }
         Ok(match name.as_str() {
@@ -246,8 +267,14 @@ impl App {
                 ensure!((1..=12).contains(&times.len()), "give 1 to 12 times");
                 match asset {
                     Some(id) => {
-                        let path = lock(&self.store).data.asset(&id)?.path.clone();
-                        ensure!(media::kind_of(&path) == Some(Kind::Video), "only videos have frames");
+                        let a = lock(&self.store).data.asset(&id)?.clone();
+                        if a.kind == Kind::Image {
+                            ensure!(a.width > 0, "{} can only be seen inside a design", a.name);
+                            let film = Film { id: String::new(), name: String::new(), width: a.width, height: a.height, clips: vec![Clip::new(&a.id, 0.0, 4.0)], overlays: vec![], sounds: vec![], layers: vec![] };
+                            return Ok(Reply::Frames(vec![(a.name.clone(), blocking(move || media::film_frame(&film, &[a], 0.0, &[])).await?)]));
+                        }
+                        ensure!(a.kind == Kind::Video, "only videos and pictures can be seen");
+                        let path = a.path;
                         blocking(move || times.into_iter().map(|t| Ok((format!("{t:.2} s"), media::frame(&path, t, 960.0, true)?))).collect::<Result<_>>().map(Reply::Frames)).await?
                     }
                     None => Reply::Frames(self.look_at_film(&times).await?),
@@ -258,8 +285,37 @@ impl App {
                 (self.tell)("play", value);
                 Reply::Text(if cfg!(feature = "desktop") { "The user is seeing it now" } else { "Nobody is watching: this Workprint has no window. Use look." }.into())
             }
-            "undo" => { let text = lock(&self.store).undo()?; self.did(&who, text) }
-            "redo" => { let text = lock(&self.store).redo()?; self.did(&who, text) }
+            "undo" | "redo" => {
+                let Steps { steps } = args(value)?;
+                let mut said: Vec<String> = vec![];
+                for _ in 0..steps.unwrap_or(1).clamp(1, 200) {
+                    let mut store = lock(&self.store);
+                    match if name == "undo" { store.undo() } else { store.redo() } { Ok(text) => said.push(text), Err(e) if said.is_empty() => return Err(e), Err(_) => break }
+                }
+                self.did(&who, said.join("; "))
+            }
+            "inspect" => Reply::Json(self.inspect(args(value)?).await?),
+            "transcribe" => { let Hear { assets, language } = args(value)?; Reply::Json(self.transcribe(assets, language, !who.is_empty()).await?) }
+            // The window plays this in place of the clips' own sound.
+            "mix" => {
+                let (film, assets, _) = self.snapshot()?;
+                if film.clips.is_empty() || !mix::needed(&film) { return Ok(Reply::Json(Value::Null)); }
+                let cache = self.cache.join("sound");
+                let (file, _) = blocking(move || mix::mix(&film, &assets, &cache, None, &AtomicBool::new(false))).await?;
+                Reply::Json(json!(file.file_name().unwrap_or_default().to_string_lossy()))
+            }
+            "edit_batch" => {
+                let Batch { edits } = args(value)?;
+                if !who.is_empty() {
+                    for (n, e) in edits.iter().enumerate() {
+                        let what = e["edit"].as_str().with_context(|| format!("edit {n} doesn't say which edit it is: {{\"edit\": \"add_clip\", …}}"))?;
+                        mcp::known_fields(what, e).with_context(|| format!("edit {n}, counting from 0"))?;
+                    }
+                }
+                let done = lock(&self.store).batch(edits)?;
+                self.did(&who, if done.len() == 1 { done[0].0.clone() } else { format!("{} changes at once: {}", done.len(), done[0].0) });
+                Reply::Json(json!({"done": done.iter().map(|(text, id)| json!({"text": text, "id": id})).collect::<Vec<_>>(), "film": self.film(false)?}))
+            }
             "list_designs" => {
                 let store = lock(&self.store);
                 Reply::Json(store.data.designs.iter().map(|d| json!({"id": d.id, "name": d.name, "description": d.description, "duration": d.duration, "fields": d.fields})).collect())
@@ -270,13 +326,6 @@ impl App {
                 let work = lock(&self.work.scenes);
                 let own: Vec<_> = store.data.scenes.iter().map(|s| json!({"id": s.id, "name": s.name, "engine": s.engine, "duration": s.duration, "files": s.files, "fields": s.fields, "values": s.values, "asset": s.asset, "stale": s.stale, "rendering": work.get(&s.id)})).collect();
                 Reply::Json(json!({"scenes": own, "starters": *scenes::STARTERS}))
-            }
-            "start_scene" => {
-                let Start { starter, name, files, values } = args(value)?;
-                let edit = scenes::begin(&lock(&self.store).data, &starter, name, files, values)?;
-                let (text, id) = { let mut store = lock(&self.store); (store.edit(edit)?, store.data.scenes.last().unwrap().id.clone()) };
-                self.did(&who, text.clone());
-                Reply::Json(json!({"done": text, "id": id}))
             }
             "get_scene" => { let Which { scene, .. } = args(value)?; Reply::Json(json!(lock(&self.store).data.scene(&scene)?)) }
             "preview_scene" => { let Which { scene, times, on } = args(value)?; self.preview_scene(&scene, times, on.as_deref()).await? }
@@ -307,14 +356,16 @@ impl App {
             }
             "download_url" => {
                 let Fetch { asset } = args(value)?;
-                let file = match asset {
-                    Some(id) => self.asset_file(&id).with_context(|| format!("no asset with id {id}"))?.0,
-                    None => match &*lock(&self.export) { Export::Done { path } => path.clone(), _ => bail!("no finished export; call export first, or name an asset") },
+                let (file, subtitles) = match asset {
+                    Some(id) => (self.asset_file(&id).with_context(|| format!("no asset with id {id}"))?.0, None),
+                    None => match &*lock(&self.export) { Export::Done { path, subtitles } => (path.clone(), subtitles.clone()), _ => bail!("no finished export; call export first, or name an asset") },
                 };
-                let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                Reply::Json(json!({"url": self.pass(Some(file), "get", &name), "note": "Works for an hour."}))
+                let link = |file: PathBuf| { let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned(); self.pass(Some(file), "get", &name) };
+                let mut links = json!({"url": link(file), "note": "Works for an hour."});
+                if let Some(srt) = subtitles { links["subtitles_url"] = link(srt).into(); }
+                Reply::Json(links)
             }
-            "export" => { self.clone().start_export()?; Reply::Text("Export started; export_status waits for it".into()) }
+            "export" => { self.clone().start_export(args(value)?)?; Reply::Text("Export started; export_status waits for it".into()) }
             "export_status" => {
                 if !who.is_empty() { settled(|| matches!(*lock(&self.export), Export::Running { .. })).await }
                 Reply::Json(json!(*lock(&self.export)))
@@ -335,26 +386,21 @@ impl App {
                 self.did(&who, format!("Saved the skill {skill}"))
             }
             _ => {
+                if !who.is_empty() { mcp::known_fields(&name, &value)?; }
                 let Value::Object(mut fields) = value else { bail!("those arguments don't fit") };
                 fields.insert("edit".into(), name.clone().into());
                 let same = fields.get(if name == "save_scene" { "scene" } else { "design" }).and_then(Value::as_str).map(String::from);
-                let edit: Edit = args(Value::Object(fields))?;
-                let (text, new) = {
-                    let mut store = lock(&self.store);
-                    let ids = |s: &Store| -> Vec<String> { s.data.designs.iter().map(|d| d.id.clone()).chain(s.data.scenes.iter().map(|s| s.id.clone())).collect() };
-                    let before = ids(&store);
-                    let text = store.edit(edit)?;
-                    (text, ids(&store).into_iter().find(|id| !before.contains(id)))
-                };
+                let (text, new) = lock(&self.store).batch(vec![Value::Object(fields)])?.remove(0);
                 self.did(&who, text.clone());
-                if ["save_scene", "save_design"].contains(&name.as_str()) { return Ok(Reply::Json(json!({"done": text, "id": new.or(same)}))); }
+                if ["save_scene", "save_design", "start_scene"].contains(&name.as_str()) { return Ok(Reply::Json(json!({"done": text, "id": new.or(same)}))); }
                 // Agents need the new ids and times; the window gets them from the event.
-                if who.is_empty() { Reply::Text(String::new()) } else { Reply::Json(json!({"done": text, "film": self.film()?})) }
+                if who.is_empty() { Reply::Text(String::new()) } else { Reply::Json(json!({"done": text, "id": new, "film": self.film(false)?})) }
             }
         })
     }
 
-    fn film(&self) -> Result<Value> {
+    /// The film as agents see it. Subtitles are many, so they are only counted unless `all`.
+    fn film(&self, all: bool) -> Result<Value> {
         let store = lock(&self.store);
         let film = store.data.film()?;
         let mut from = 0.0;
@@ -362,14 +408,26 @@ impl App {
         let clips: Vec<_> = film.clips.iter().map(|c| {
             let at = from;
             from += c.length();
-            json!({"id": c.id, "asset": c.asset, "name": store.data.asset(&c.asset).map(|a| a.name.as_str()).unwrap_or("missing"),
-                "film_time": [round(at), round(from)], "source_time": [round(c.start), round(c.end)], "fill": c.fill, "focus": c.focus})
+            let mut one = json!({"id": c.id, "asset": c.asset, "name": store.data.asset(&c.asset).map(|a| a.name.as_str()).unwrap_or("missing"),
+                "film_time": [round(at), round(from)], "source_time": [round(c.start), round(c.end)]});
+            // What was left as it was isn't mentioned.
+            let Value::Object(rest) = json!(c) else { unreachable!() };
+            for (key, value) in rest { if !["id", "asset", "start", "end"].contains(&key.as_str()) { one[key.as_str()] = value; } }
+            one
         }).collect();
-        Ok(json!({"id": film.id, "name": film.name, "size": [film.width, film.height], "length": round(film.length()), "clips": clips, "designs": film.overlays}))
+        let named = |asset: &str, thing: Value| { let mut thing = thing; thing["name"] = store.data.asset(asset).map(|a| a.name.as_str()).unwrap_or("missing").into(); thing };
+        let layers: Vec<_> = film.layers.iter().map(|l| named(&l.asset, json!(l))).collect();
+        let sounds: Vec<_> = film.sounds.iter().map(|s| named(&s.asset, json!(s))).collect();
+        let (lines, designs): (Vec<_>, Vec<_>) = film.overlays.iter().partition(|o| o.caption);
+        let mut out = json!({"id": film.id, "name": film.name, "size": [film.width, film.height], "length": round(film.length()), "clips": clips, "designs": designs, "layers": layers, "sounds": sounds});
+        if !lines.is_empty() {
+            out["subtitles"] = if all { lines.iter().map(|o| json!({"id": o.id, "design": o.design, "start": round(o.at), "end": round(o.at + o.duration), "values": o.values})).collect() } else { json!(format!("{} lines; get_state lists them", lines.len())) };
+        }
+        Ok(out)
     }
 
     fn state(&self) -> Result<Value> {
-        let film = self.film()?;
+        let film = self.film(true)?;
         let films: Vec<_> = lock(&self.store).data.films.iter().map(|f| json!({"id": f.id, "name": f.name})).collect();
         Ok(json!({"film": film, "films": films, "watching": *lock(&self.watching)}))
     }
@@ -396,14 +454,12 @@ impl App {
         let mut frames = vec![];
         for &t in times {
             let t = t.clamp(0.0, (film.length() - 0.01).max(0.0));
-            let (index, source_time) = film.at(t).context("the film is empty")?;
-            let source = assets.iter().find(|a| a.id == film.clips[index].asset).context("a clip's file is not in the library")?.path.clone();
             let mut over = vec![];
             for o in film.overlays.iter().filter(|o| t >= o.at && t < o.at + o.duration) {
                 over.extend(self.renderer.draw(&film, &designs[&o.design], o, &[t - o.at], &folder.0, |_| true).await?);
             }
-            let film = film.clone();
-            let jpeg = blocking(move || media::film_frame(&film, &film.clips[index], &source, source_time, &over)).await?;
+            let (film, assets) = (film.clone(), assets.clone());
+            let jpeg = blocking(move || media::film_frame(&film, &assets, t, &over)).await?;
             frames.push((format!("{t:.2} s"), jpeg));
         }
         Ok(frames)
@@ -416,9 +472,12 @@ impl App {
         Ok((film, store.data.assets.clone(), designs))
     }
 
-    fn start_export(self: Arc<Self>) -> Result<()> {
+    fn start_export(self: Arc<Self>, wish: Wish) -> Result<()> {
         let (film, assets, designs) = self.snapshot()?;
         ensure!(!film.clips.is_empty(), "the film is empty");
+        ensure!(wish.height.is_none_or(|h| (240..=2160).contains(&h)), "height is from 240 to 2160");
+        ensure!(wish.loudness.is_none_or(|l| (-40.0..=-6.0).contains(&l)), "loudness is from -40 to -6 LUFS; -14 suits YouTube");
+        ensure!(wish.subtitles == Subtitles::Drawn || film.overlays.iter().any(|o| o.caption), "the film has no subtitles; call set_captions first");
         {
             let mut export = lock(&self.export);
             ensure!(!matches!(*export, Export::Running { .. }), "an export is already running");
@@ -427,9 +486,9 @@ impl App {
         self.stop.store(false, Ordering::Relaxed);
         self.changed();
         tokio::spawn(async move {
-            let result = self.export_film(film, assets, designs).await;
+            let result = self.export_film(film, assets, designs, wish).await;
             *lock(&self.export) = match result {
-                Ok(path) => Export::Done { path },
+                Ok((path, subtitles)) => Export::Done { path, subtitles },
                 Err(_) if self.stop.load(Ordering::Relaxed) => Export::None,
                 Err(error) => Export::Failed { reason: format!("{error:#}") },
             };
@@ -444,7 +503,15 @@ impl App {
         *lock(&self.export) = now;
     }
 
-    async fn export_film(self: &Arc<Self>, film: Film, assets: Vec<Asset>, designs: BTreeMap<String, Design>) -> Result<PathBuf> {
+    async fn export_film(self: &Arc<Self>, mut film: Film, assets: Vec<Asset>, designs: BTreeMap<String, Design>, wish: Wish) -> Result<(PathBuf, Option<PathBuf>)> {
+        let mut srt = None;
+        if wish.subtitles != Subtitles::Drawn {
+            let mut lines: Vec<_> = film.overlays.iter().filter(|o| o.caption).map(|o| Line { start: o.at, end: o.at + o.duration,
+                text: designs[&o.design].fields.iter().find(|f| f.kind == "text").and_then(|f| o.values.get(&f.key)).cloned().unwrap_or_default() }).collect();
+            lines.sort_by(|a, b| a.start.total_cmp(&b.start));
+            srt = Some(speech::to_srt(&lines));
+            if wish.subtitles == Subtitles::File { film.overlays.retain(|o| !o.caption); }
+        }
         let folder = Folder::new()?;
         let length = film.length();
         let total: f64 = film.overlays.iter().map(|o| o.duration).sum();
@@ -460,16 +527,21 @@ impl App {
             drawn.push(Drawn { at: o.at, duration, frames });
         }
         fs::create_dir_all(&self.exports)?;
-        let safe: String = film.name.chars().map(|c| if c == '/' || c == ':' || c.is_control() { '-' } else { c }).collect();
-        let safe = safe.trim_start_matches('.').trim();
+        let safe: String = wish.name.as_deref().unwrap_or(&film.name).trim_end_matches(".mp4").chars().map(|c| if c == '/' || c == ':' || c.is_control() { '-' } else { c }).collect();
+        let safe = match safe.trim_start_matches('.').trim() { "" => "Film", s => s };
         let to = (1..).map(|n| self.exports.join(if n == 1 { format!("{safe}.mp4") } else { format!("{safe} {n}.mp4") })).find(|p| !p.exists()).unwrap();
         // Written under another name first, so a half-finished file never looks finished.
         let part = folder.0.join("film.mp4");
         let app = self.clone();
         blocking(move || {
-            media::export(&film, &assets, drawn, &part, &app.stop, |p| app.exporting("Writing the film", p))?;
+            app.exporting("Mixing the sound", 0.0);
+            let (mixed, _) = mix::mix(&film, &assets, &app.cache.join("sound"), wish.loudness, &app.stop)?;
+            let height = wish.height.unwrap_or(film.height) / 2 * 2;
+            let how = How { width: (height as f64 * film.width as f64 / film.height as f64 / 2.0).round() as u32 * 2, height, quality: wish.quality };
+            media::export(&film, &assets, drawn, &mixed, &how, &part, &app.stop, |p| app.exporting("Writing the film", p))?;
             if fs::rename(&part, &to).is_err() { fs::copy(&part, &to)?; }
-            Ok(to)
+            let beside = srt.map(|text| { let file = to.with_extension("srt"); fs::write(&file, text).map(|()| file) }).transpose()?;
+            Ok((to, beside))
         }).await
     }
 }
@@ -491,18 +563,20 @@ impl Drop for Folder {
     fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
 }
 
+/// The media files in a folder, up to 500.
+pub fn walk(path: &Path, depth: usize, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(path) else { return };
+    let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))).collect();
+    entries.sort();
+    for entry in entries {
+        if files.len() >= 500 { return }
+        if entry.is_dir() && !entry.is_symlink() { if depth < 4 { walk(&entry, depth + 1, files) } }
+        else if media::kind_of(&entry).is_some() { files.push(entry) }
+    }
+}
+
 /// Find the media in files and folders. Returns what can be used, and why the rest can't.
 pub fn gather(paths: &[PathBuf]) -> (Vec<Asset>, Vec<String>) {
-    fn walk(path: &Path, depth: usize, files: &mut Vec<PathBuf>) {
-        let Ok(entries) = fs::read_dir(path) else { return };
-        let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))).collect();
-        entries.sort();
-        for entry in entries {
-            if files.len() >= 500 { return }
-            if entry.is_dir() && !entry.is_symlink() { if depth < 4 { walk(&entry, depth + 1, files) } }
-            else if media::kind_of(&entry).is_some() { files.push(entry) }
-        }
-    }
     let mut files = vec![];
     for path in paths { if path.is_dir() { walk(path, 0, &mut files) } else { files.push(path.clone()) } }
     let (mut good, mut bad) = (vec![], vec![]);

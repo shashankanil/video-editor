@@ -1,4 +1,5 @@
 import { Player } from './player.js'
+import { filmLength as lengthOfFilm, lengthOf, startsOf } from './plan.js'
 import { DesignFrame } from './design.js'
 import { SceneFrame } from './scene.js'
 
@@ -48,11 +49,11 @@ let marks = [0, 0] // The stretch of that asset to add.
 let chosen = null // A clip's or placed design's id.
 let filmTime = 0
 
-const player = new Player([...document.querySelectorAll('#screen video')], (id) => source(id))
+const player = new Player($('pictures'), (id) => source(id), (id) => asset(id))
 const film = () => view.data.films.find((f) => f.id === view.data.film)
 const asset = (id) => view.data.assets.find((a) => a.id === id)
 const design = (id) => view.data.designs.find((d) => d.id === id)
-const starts = () => { let t = 0; return film().clips.map((c) => { const at = t; t += c.end - c.start; return at }) }
+const starts = () => startsOf(film())
 
 /** Do something by the same name agents use. Shows the reason if it can't be done. */
 async function act(name, args = {}) {
@@ -115,16 +116,31 @@ function go(page) {
 
 // ---- Watch
 
-function watch(id, time = 0, play = true) {
+function watch(id, time, play = true) {
   if (!watching) filmTime = player.time
   watching = id
   chosen = null
   if (id) marks = [0, asset(id).duration]
   go('watch')
-  player.load(parts(), id ? time : filmTime)
+  player.load(parts(), time ?? (id ? 0 : filmTime))
+  mixSound()
   if (play) player.play()
 }
-const parts = () => watching ? [{ asset: watching, start: 0, end: asset(watching).duration }] : film().clips
+/** What the player plays: the film, or one file as a film of its own. */
+function parts() {
+  if (!watching) return film()
+  const a = asset(watching)
+  return { width: a.width || 16, height: a.height || 9, layers: [], clips: [{ id: 'whole', asset: a.id, start: 0, end: a.duration, fill: false }] }
+}
+/** Films with music, fades or changed speeds are mixed into one sound, the same one that exports get. */
+let mixes = 0
+async function mixSound() {
+  const mine = ++mixes
+  player.sound(null)
+  if (watching || !film().clips.length) return
+  const name = await invoke('run', { name: 'mix', args: {} }).catch((e) => { toast(`The sound can't be mixed: ${e}`, { bad: true }) })
+  if (mine === mixes && name) player.sound(`media://localhost/mix/${name}`)
+}
 
 function layout() {
   const stage = $('stage').getBoundingClientRect()
@@ -177,6 +193,7 @@ const total = () => player.length || 1
 
 function pictures(id, start, end, wide) {
   const a = asset(id)
+  if (a?.kind === 'image') return [h('img', { src: source(id), alt: '', draggable: false, style: { width: '100%', objectFit: 'cover' } })]
   if (!a || a.kind !== 'video') return []
   const each = Math.max(24, 58 * (a.width / a.height || 1.78)), count = Math.min(60, Math.ceil(wide / each))
   // Whole seconds, so trimming a clip reuses the stills it already has.
@@ -184,10 +201,10 @@ function pictures(id, start, end, wide) {
 }
 
 function drawStrip() {
-  const w = width(), f = film(), clips = $('clips'), lane = $('lane')
+  const w = width(), f = film(), clips = $('clips'), lane = $('lane'), sounds = $('sounds')
   if (!w) return
   if (watching) {
-    lane.replaceChildren()
+    lane.replaceChildren(); sounds.replaceChildren()
     const a = asset(watching), x = (t) => (t / a.duration) * w
     const box = h('div.clip', { style: { left: 0, width: `${w}px` } }, ...pictures(a.id, 0, a.duration, w))
     clips.replaceChildren(box)
@@ -198,14 +215,21 @@ function drawStrip() {
   }
   const per = w / total(), from = starts()
   clips.replaceChildren(...f.clips.map((c, i) => {
-    const wide = (c.end - c.start) * per
+    const wide = lengthOf(c) * per, says = [c.speed && c.speed !== 1 ? `${+c.speed.toFixed(2)}×` : '', c.volume === 0 ? 'Silent' : ''].filter(Boolean).join(' ')
     return h(c.id === chosen ? 'div.clip.on' : 'div.clip', { 'data-id': c.id, style: { left: `${from[i] * per}px`, width: `${wide}px` }, onpointerdown: (e) => grabClip(e, c, i) },
-      ...pictures(c.asset, c.start, c.end, wide),
+      ...pictures(c.asset, c.start, c.end, wide), says && wide > 40 ? h('span.says', {}, says) : null,
       h('div.edge.l', { onpointerdown: (e) => trim(e, c, i, 0) }), h('div.edge.r', { onpointerdown: (e) => trim(e, c, i, 1) }))
-  }))
-  lane.replaceChildren(...f.overlays.map((o) => h(o.id === chosen ? 'div.placed.on' : 'div.placed', { style: { left: `${o.at * per}px`, width: `${Math.max(6, o.duration * per - 2)}px` }, onpointerdown: (e) => moveDesign(e, o, per) },
-    design(o.design).fields.filter((f) => f.kind === 'text').map((f) => o.values[f.key]).find(Boolean) ?? design(o.design).name)))
+  }), ...f.clips.flatMap((c, i) => c.join && i ? [h(`div.join.${c.join.kind}`, { style: { left: `${from[i] * per}px` } })] : []))
+  const words = (o) => design(o.design).fields.filter((f) => f.kind === 'text').map((f) => o.values[f.key]).find(Boolean) ?? design(o.design).name
+  const row = (kind, list, name) => list.length ? [h('div.row-of', {}, ...list.map((o) => h(`div.placed.${kind}${o.id === chosen ? '.on' : ''}`, { title: name(o), style: { left: `${o.at * per}px`, width: `${Math.max(3, lasts(o) * per - 2)}px` }, onpointerdown: (e) => movePlaced(e, o, per) }, name(o))))] : []
+  const file = (o) => asset(o.asset)?.name ?? 'Missing file'
+  lane.replaceChildren(...row('design', f.overlays.filter((o) => !o.caption), words), ...row('line', f.overlays.filter((o) => o.caption), words), ...row('layer', f.layers ?? [], file))
+  sounds.replaceChildren(...row('sound', f.sounds ?? [], (o) => `♪ ${file(o)}`))
 }
+/** What is placed on the film, and which tool changes it. */
+const lasts = (o) => o.duration ?? Math.min(o.end - o.start, total() - o.at)
+const changePlaced = (o, change) => o.design ? act('update_design', { placed: o.id, ...change }) : o.duration ? act('update_layer', { layer: o.id, ...change }) : act('update_sound', { sound: o.id, ...change })
+const placed = (id) => [...film().overlays, ...film().layers ?? [], ...film().sounds ?? []].find((o) => o.id === id)
 
 const timeAt = (x) => ((x - $('track').getBoundingClientRect().left) / width()) * total()
 /** Follow the pointer until it is let go. */
@@ -231,44 +255,45 @@ function grabClip(e, clip, index) {
   e.stopPropagation()
   player.seek(timeAt(e.clientX))
   choose(clip.id)
-  const from = starts(), per = width() / total(), mid = from[index] + (clip.end - clip.start) / 2
+  const from = starts(), per = width() / total(), mid = from[index] + lengthOf(clip) / 2
   let to = index
   drag(e, (_, dx, moved) => {
     if (!moved) return
     const box = document.querySelector(`.clip[data-id="${clip.id}"]`)
     box.classList.add('moving'); box.style.translate = `${dx}px`
     const at = mid + dx / per
-    to = film().clips.filter((c, i) => i !== index && from[i] + (c.end - c.start) / 2 < at).length
-  }, (moved) => { if (moved && to !== index) act('move_clip', { clip: clip.id, index: to }); else drawStrip() })
+    to = film().clips.filter((c, i) => i !== index && from[i] + lengthOf(c) / 2 < at).length
+  }, (moved) => { if (moved && to !== index) act('update_clip', { clip: clip.id, index: to }); else drawStrip() })
 }
 
 function trim(e, clip, index, side) {
   player.pause()
-  const a = asset(clip.asset), per = total() / width(), film0 = starts()[index]
+  // A picture can last as long as you like.
+  const a = asset(clip.asset), most = a.kind === 'image' ? 600 : a.duration, speed = clip.speed ?? 1, per = (total() / width()) * speed, film0 = starts()[index]
   let next = [clip.start, clip.end]
   drag(e, (_, dx) => {
     next = [clip.start, clip.end]
-    next[side] = side ? Math.min(a.duration, Math.max(clip.start + 0.1, clip.end + dx * per)) : Math.max(0, Math.min(clip.end - 0.1, clip.start + dx * per))
+    next[side] = side ? Math.min(most, Math.max(clip.start + 0.1, clip.end + dx * per)) : Math.max(0, Math.min(clip.end - 0.1, clip.start + dx * per))
     const box = document.querySelector(`.clip[data-id="${clip.id}"]`)
     box.style.width = `${(next[1] - next[0]) / per}px`
-    if (!side) box.style.left = `${(film0 + next[0] - clip.start) / per}px`
+    if (!side) box.style.left = `${(film0 * speed + next[0] - clip.start) / per}px`
     box.classList.add('moving')
     // Show the frame being trimmed to.
-    player.now.currentTime = next[side]
-  }, (moved) => moved ? act('trim_clip', { clip: clip.id, start: next[0], end: next[1] }) : drawStrip())
+    if (player.now && a.kind === 'video') player.now.currentTime = next[side]
+  }, (moved) => moved ? act('update_clip', { clip: clip.id, start: next[0], end: next[1] }) : drawStrip())
 }
 
-function moveDesign(e, placed, per) {
+function movePlaced(e, o, per) {
   e.stopPropagation()
-  choose(placed.id)
+  choose(o.id)
   const right = e.offsetX > e.target.clientWidth - 8
   let change = {}
   drag(e, (_, dx, moved) => {
     if (!moved) return
     const box = document.querySelector('.placed.on')
-    if (right) { change = { duration: Math.max(0.3, placed.duration + dx / per) }; box.style.width = `${change.duration * per}px` }
-    else { change = { at: Math.max(0, placed.at + dx / per) }; box.style.left = `${change.at * per}px` }
-  }, (moved) => moved ? act('update_design', { placed: placed.id, ...change }) : player.seek(placed.at + Math.min(1, placed.duration / 2)))
+    if (right) { const long = Math.max(0.3, lasts(o) + dx / per); change = o.duration ? { duration: long } : { end: o.start + long }; box.style.width = `${long * per}px` }
+    else { change = { at: Math.max(0, o.at + dx / per) }; box.style.left = `${change.at * per}px` }
+  }, (moved) => moved ? changePlaced(o, change) : player.seek(o.at + Math.min(1, lasts(o) / 2)))
 }
 
 function fieldInputs(d, values, change) {
@@ -290,41 +315,72 @@ function fieldInputs(d, values, change) {
   })
 }
 
-/** A clip whose shape differs from the film's can be moved inside the frame. */
-function drawFraming(box, c) {
-  const a = asset(c.asset), f = film()
-  box.hidden = !a || Math.abs(a.width / a.height - f.width / f.height) < 0.02
-  if (box.hidden || box.contains(document.activeElement) && box.dataset.of === c.id) return
-  box.dataset.of = c.id
-  const across = a.width / a.height > f.width / f.height
-  const slide = h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: c.focus, disabled: !c.fill })
-  slide.oninput = () => { player.now.style.objectPosition = `${slide.value * 100}% ${slide.value * 100}%` }
-  slide.onchange = () => { slide.blur(); act('frame_clip', { clip: c.id, focus: +slide.value }) }
-  const choice = (name, fill) => h('button', { 'aria-pressed': c.fill === fill, onclick: (e) => { e.currentTarget.blur(); act('frame_clip', { clip: c.id, fill }) } }, name)
-  box.replaceChildren(h('header', {}, 'Framing', h('button.icon', { 'aria-label': 'Close', onclick: () => choose(null) }, icon('close'))),
-    h('div.chips', {}, choice('Fill frame', true), choice('Show all', false)),
-    h('label', {}, across ? 'Left to right' : 'Top to bottom', slide))
+const slider = (label, now, min, max, change, { step = 0.05, show = (v) => `${Math.round(v * 100)}%`, live } = {}) => {
+  const says = h('output', {}, show(now)), input = h('input', { type: 'range', min, max, step })
+  input.value = now
+  input.oninput = () => { says.textContent = show(+input.value); live?.(+input.value) }
+  input.onchange = () => { input.blur(); change(+input.value) }
+  return h('label', {}, h('span', {}, label, says), input)
 }
+const seconds = (label, now, change) => { const i = h('input', { type: 'number', step: 0.1, min: 0, value: (+now).toFixed(1) }); i.onchange = () => change(+i.value); return h('label', {}, label, i) }
+const chips = (now, list, change) => h('div.chips', {}, ...list.map(([value, name]) => h('button', { 'aria-pressed': now === value, onclick: (e) => { e.currentTarget.blur(); change(value) } }, name)))
+const top = (name) => h('header', {}, name, h('button.icon', { 'aria-label': 'Close', onclick: () => choose(null) }, icon('close')))
+const removal = () => h('button', { onclick: removeChosen }, 'Remove from film')
 
+function clipForm(c) {
+  const a = asset(c.asset), f = film(), first = f.clips[0].id === c.id, change = (more) => act('update_clip', { clip: c.id, ...more })
+  const shaped = a && Math.abs(a.width / a.height - f.width / f.height) > 0.02, zoom = c.zoom ?? 1, color = { brightness: 1, contrast: 1, saturation: 1, warmth: 0, ...c.color }
+  const tint = (key, name, min, max) => slider(name, color[key], min, max, (v) => { const next = { ...color, [key]: v }; change({ color: next.brightness === 1 && next.contrast === 1 && next.saturation === 1 && !next.warmth ? null : next }) }, key === 'warmth' ? { show: (v) => v === 0 ? 'As it is' : v > 0 ? `Warm ${Math.round(v * 100)}` : `Cold ${Math.round(-v * 100)}` } : {})
+  const colors = h('details', { open: !!c.color }, h('summary', {}, 'Colour'), tint('brightness', 'Brightness', 0.5, 1.5), tint('contrast', 'Contrast', 0.5, 1.5), tint('saturation', 'Saturation', 0, 2), tint('warmth', 'Warmth', -1, 1))
+  const [x, y] = c.at ?? [c.focus, c.focus]
+  return [top(a?.name ?? 'Clip'),
+    shaped ? chips(c.fill, [[true, 'Fill frame'], [false, 'Show all']], (fill) => change({ fill })) : null,
+    slider('Zoom', zoom, 1, 4, (v) => change({ zoom: v }), { show: (v) => `${v.toFixed(2)}×` }),
+    zoom > 1 || shaped && c.fill || c.to ? slider('Left to right', x, 0, 1, (v) => change({ x: v })) : null,
+    zoom > 1 || shaped && c.fill || c.to ? slider('Top to bottom', y, 0, 1, (v) => change({ y: v })) : null,
+    chips(!!c.to, [[false, 'Still'], [true, 'Slow push in']], (on) => change({ to: on ? { zoom: Math.min(8, zoom * 1.15), x, y } : null })),
+    a?.kind === 'video' ? slider('Speed', c.speed ?? 1, 0.25, 4, (v) => change({ speed: v }), { show: (v) => `${v.toFixed(2)}×` }) : null,
+    a?.kind === 'video' ? slider('Volume', c.volume ?? 1, 0, 2, (v) => change({ volume: v })) : null,
+    h('h4', {}, first ? 'How it begins' : 'From the clip before'),
+    chips(c.join?.kind ?? null, first ? [[null, 'At once'], ['black', 'Fade in']] : [[null, 'Cut'], ['dissolve', 'Dissolve'], ['black', 'Through black']], (kind) => change({ join: kind && { kind, seconds: c.join?.seconds ?? 0.6 } })),
+    c.join ? slider('How long', c.join.seconds, 0.1, 3, (v) => change({ join: { ...c.join, seconds: v } }), { step: 0.1, show: (v) => `${v.toFixed(1)} s` }) : null,
+    colors, removal()]
+}
+function soundForm(s) {
+  const change = (more) => act('update_sound', { sound: s.id, ...more })
+  return [top(asset(s.asset)?.name ?? 'Sound'), slider('Volume', s.volume, 0, 2, (v) => change({ volume: v })),
+    slider('While people speak', s.duck, 0, 1, (v) => change({ duck: v }), { show: (v) => v === 1 ? 'No change' : `${Math.round(v * 100)}%` }),
+    h('div.row', {}, seconds('Fade in', s.fade_in, (v) => change({ fade_in: v })), seconds('Fade out', s.fade_out, (v) => change({ fade_out: v }))),
+    h('div.row', {}, seconds('Starts at', s.at, (v) => change({ at: v })), seconds('From in the file', s.start, (v) => change({ start: v }))), removal()]
+}
+function layerForm(l) {
+  const change = (more) => act('update_layer', { layer: l.id, ...more }), a = asset(l.asset), inset = Math.min(l.width, 0.45)
+  const corner = (x, y) => ({ width: inset, x: x ? 1 - inset / 2 - 0.03 : inset / 2 + 0.03, y: y ? 1 - inset / 2 - 0.05 : inset / 2 + 0.05 })
+  return [top(a?.name ?? 'Layer'),
+    chips(null, [[{ width: 1, height: 1, x: 0.5, y: 0.5 }, 'Cover'], [corner(0, 0), '↖'], [corner(1, 0), '↗'], [corner(0, 1), '↙'], [corner(1, 1), '↘']], change),
+    slider('Size', l.width, 0.05, 1, (v) => change({ width: v })), slider('Across', l.x, 0, 1, (v) => change({ x: v })), slider('Down', l.y, 0, 1, (v) => change({ y: v })),
+    slider('Opacity', l.opacity, 0, 1, (v) => change({ opacity: v })), a?.kind === 'video' ? slider('Its sound', l.volume, 0, 2, (v) => change({ volume: v })) : null,
+    h('div.row', {}, seconds('Starts at', l.at, (v) => change({ at: v })), seconds('Seconds', l.duration, (v) => change({ duration: v })), seconds('Fade', l.fade, (v) => change({ fade: v }))), removal()]
+}
+function designForm(o) {
+  const d = design(o.design), change = (more) => act('update_design', { placed: o.id, ...more })
+  return [top(d.name), ...fieldInputs(d, o.values, (key, value) => change({ values: { [key]: value } })), h('div.row', {}, seconds('Starts at', o.at, (v) => change({ at: v })), seconds('Seconds', o.duration, (v) => change({ duration: v }))), removal()]
+}
 function drawInspector() {
-  const box = $('inspector'), o = !watching && film().overlays.find((x) => x.id === chosen)
-  const clip = !watching && film().clips.find((c) => c.id === chosen)
-  if (clip) return drawFraming(box, clip)
-  box.hidden = !o
-  if (!o) return
-  if (box.contains(document.activeElement) && box.dataset.of === o.id) return // Don't disturb typing.
-  box.dataset.of = o.id
-  const d = design(o.design), number = (key, label) => { const i = h('input', { type: 'number', step: 0.1, min: 0, value: o[key].toFixed(1) }); i.onchange = () => act('update_design', { placed: o.id, [key]: +i.value }); return h('label', {}, label, i) }
-  box.replaceChildren(h('header', {}, d.name, h('button.icon', { 'aria-label': 'Close', onclick: () => choose(null) }, icon('close'))),
-    ...fieldInputs(d, o.values, (key, value) => act('update_design', { placed: o.id, values: { [key]: value } })),
-    h('div.row', {}, number('at', 'Starts at'), number('duration', 'Seconds')),
-    h('button', { onclick: removeChosen }, 'Remove from film'))
+  const box = $('inspector'), clip = !watching && film().clips.find((c) => c.id === chosen), o = !watching && placed(chosen), f = film()
+  box.hidden = !clip && !o
+  if (box.hidden) return
+  // Don't disturb typing or dragging.
+  if (box.contains(document.activeElement) && document.activeElement.matches('input, select') && box.dataset.of === chosen) return
+  const top = box.dataset.of === chosen ? box.scrollTop : 0, open = box.dataset.of === chosen && box.querySelector('details')?.open
+  box.dataset.of = chosen
+  box.replaceChildren(...(clip ? clipForm(clip) : f.sounds?.includes(o) ? soundForm(o) : f.layers?.includes(o) ? layerForm(o) : designForm(o)).filter(Boolean))
+  if (open) box.querySelector('details').open = true
+  box.scrollTop = top
 }
 
 function removeChosen() {
-  const f = film()
-  if (f.clips.some((c) => c.id === chosen)) act('remove_clip', { clip: chosen })
-  else if (f.overlays.some((o) => o.id === chosen)) act('remove_design', { placed: chosen })
+  if (film().clips.some((c) => c.id === chosen) || placed(chosen)) act('remove', { ids: [chosen] })
 }
 function jump(way) {
   const cuts = [...starts(), total()]
@@ -332,7 +388,7 @@ function jump(way) {
   player.seek(to ?? (way > 0 ? total() : 0))
 }
 async function addStretch() {
-  if (await act('add_clip', { asset: watching, start: marks[0], end: marks[1] }) !== null) toast('Added to the end of the film', { button: 'Back to film', act: () => watch(null, 0, false) })
+  if (await act('add_clip', { asset: watching, start: marks[0], end: marks[1] }) !== null) toast('Added to the end of the film', { button: 'Back to film', act: () => watch(null, undefined, false) })
 }
 
 // ---- Assets
@@ -347,7 +403,9 @@ function drawAssets() {
     const picture = a.kind === 'video' ? h('img', { src: still(a.id, Math.min(a.duration / 3, 20)), alt: '', loading: 'lazy' }) : a.kind === 'image' ? h('img.whole', { src: source(a.id), alt: '', loading: 'lazy' }) : icon(a.kind === 'model' ? 'cube' : 'audio')
     const more = h('button.icon.more', { 'aria-label': `More for ${a.name}` }, icon('more'))
     more.onclick = () => menu(more, [
-      ...(a.kind === 'video' && !gone ? [{ name: 'Add all of it to the film', act: () => act('add_clip', { asset: a.id }) }] : []),
+      ...((a.kind === 'video' || a.kind === 'image') && a.width && !gone ? [{ name: a.kind === 'video' ? 'Add all of it to the film' : 'Add to the film', act: () => act('add_clip', { asset: a.id }) }] : []),
+      ...((a.kind === 'video' || a.kind === 'image') && a.width && !gone && film().clips.length ? [{ name: `Show over the film at ${clock(here(), true)}`, act: () => put('add_layer', { asset: a.id, at: here(), width: 0.3, x: 0.82, y: 0.8 }) }] : []),
+      ...(a.kind === 'audio' && !gone && film().clips.length ? [{ name: 'Play under the film', act: () => put('add_sound', { asset: a.id, volume: 0.6, fade_out: 2, duck: 0.3 }) }] : []),
       { name: 'Edit note', act: () => note(a) }, { name: 'Show in Finder', act: () => invoke('reveal', { what: a.id }).catch((e) => toast(e, { bad: true })) }, '-',
       { name: 'Remove from library', act: () => act('remove_asset', { asset: a.id }) }])
     return h(gone ? 'div.card.gone' : 'div.card', {},
@@ -355,6 +413,9 @@ function drawAssets() {
   }))
   if (!found.length) $('asset-grid').append(h('div.empty', {}, h('p', {}, view.data.assets.length ? 'Nothing matches.' : 'Add videos, music and images. They stay where they are on your Mac.'), view.data.assets.length ? null : h('button.main', { onclick: addFiles }, 'Add files')))
 }
+/** The playhead's place in the film, whatever is open. */
+const here = () => Math.min(watching ? filmTime : player.time, Math.max(0, filmLength() - 0.5))
+async function put(name, args) { const at = here(); if (await act(name, args) !== null) { watch(null, undefined, false); player.seek(at) } }
 function note(a) {
   const input = h('textarea', { value: a.note, placeholder: 'What does this show? Agents can search for it.' })
   const anchor = [...document.querySelectorAll('#asset-grid b')].find((b) => b.title === a.name) ?? $('find')
@@ -365,6 +426,13 @@ function note(a) {
 // ---- Designs
 
 let openDesign = null, tryValues = {}
+/** Counts the cards while the page opens, so that they light up one after another. */
+let arriving = null
+/** What a design is shown over: the film's own first picture, if there is one. */
+function behind() {
+  const first = film().clips[0]
+  return first && !view.missing.includes(first.asset) ? h('img.behind', { src: still(first.asset, (first.start + first.end) / 2), alt: '' }) : null
+}
 const loops = new Set()
 /** A small live copy of a design, stopped where it is easiest to read. */
 function live(d, box, values = {}, always = false) {
@@ -376,7 +444,8 @@ function live(d, box, values = {}, always = false) {
   frame.show(d, values, d.duration)
   requestAnimationFrame(fit)
   const loop = { frame, fit, d, running: always, start: performance.now(), box }
-  if (!always) { box.parentElement?.addEventListener('pointerenter', () => { loop.running = true; loop.start = performance.now() }); box.parentElement?.addEventListener('pointerleave', () => { loop.running = false; frame.seek(d.duration * 0.6) }) }
+  if (arriving !== null && !always) Object.assign(loop, { running: true, once: true, start: performance.now() + 150 + 110 * arriving++ })
+  if (!always) { box.parentElement?.addEventListener('pointerenter', () => { loop.running = true; loop.once = false; loop.start = performance.now() }); box.parentElement?.addEventListener('pointerleave', () => { loop.running = false; frame.seek(d.duration * 0.6) }) }
   loops.add(loop)
 }
 function drawDesigns() {
@@ -386,7 +455,7 @@ function drawDesigns() {
   $('design-detail').hidden = !d
   if (d) return drawDesign(d)
   const cards = view.data.designs.map((x) => {
-    const thumb = h('div.thumb.film')
+    const thumb = h('div.thumb.film', {}, behind())
     const card = h('div.card', {}, h('button.open', { onclick: () => { openDesign = x.id; tryValues = {}; drawDesigns() } }, thumb, h('b', {}, x.name), h('small', {}, x.description)))
     return [card, () => live(x, thumb)]
   })
@@ -396,7 +465,7 @@ function drawDesigns() {
 }
 function drawDesign(d) {
   const thumb = h('div.thumb.film', { style: { aspectRatio: film().width / film().height, maxHeight: '70vh', margin: '0 auto', width: '100%' } })
-  const reload = () => { loops.clear(); thumb.replaceChildren(); live(d, thumb, tryValues, true) }
+  const reload = () => { loops.clear(); thumb.replaceChildren(...[behind()].filter(Boolean)); live(d, thumb, tryValues, true) }
   const at = watching ? filmTime : player.time
   $('design-detail').replaceChildren(h('div', {}, thumb), h('div.form', {},
     h('header', {}, h('h2', {}, d.name), h('button', { onclick: () => { openDesign = null; drawDesigns() } }, 'All designs')),
@@ -405,13 +474,13 @@ function drawDesign(d) {
     h('button.main', { disabled: !film().clips.length, onclick: async () => {
       if (await act('add_design', { design: d.id, at: Math.min(at, Math.max(0, filmLength() - 0.5)), values: tryValues }) === null) return
       const placed = film().overlays.at(-1)
-      watch(null, 0, false)
+      watch(null, undefined, false)
       if (placed) { player.seek(placed.at); choose(placed.id); player.play() }
     } }, film().clips.length ? `Add to film at ${clock(at, true)}` : 'Add a clip to the film first'),
     d.built_in ? null : h('button', { onclick: async () => { if (await act('delete_design', { design: d.id }) !== null) { openDesign = null; drawDesigns() } } }, 'Delete design')))
   reload()
 }
-const filmLength = () => film().clips.reduce((sum, c) => sum + c.end - c.start, 0)
+const filmLength = () => lengthOfFilm(film())
 
 // ---- Scenes
 
@@ -498,7 +567,7 @@ function drawScene(s) {
     return h('label', {}, key[0].toUpperCase() + key.slice(1), pick)
   })
   const screen = kept || h('div.thumb.big'), code = h('pre', {}, s.code)
-  const add = async () => { if (await act('add_clip', { asset: s.asset }) !== null) toast('Added to the end of the film', { button: 'Watch', act: () => watch(null, 0, false) }) }
+  const add = async () => { if (await act('add_clip', { asset: s.asset }) !== null) toast('Added to the end of the film', { button: 'Watch', act: () => watch(null, undefined, false) }) }
   if (kept) { box.querySelector('details pre').replaceWith(code); box.lastElementChild.remove() }
   else box.replaceChildren(h('div', {}, screen, h('details', {}, h('summary', {}, 'Code'), code)))
   box.append(h('div.form', {},
@@ -519,7 +588,27 @@ function drawScene(s) {
 
 // ---- Agents
 
-let known = null, skill = null, linking = null
+let known = null, skill = null, linking = null, network = null
+async function setNetwork(open = null, new_key = false) {
+  try { network = await invoke('network', { open, newKey: new_key }) } catch (error) { toast(String(error), { bad: true }) }
+  if (document.body.dataset.page === 'agents') drawAgents()
+}
+/** Letting agents on other computers use this Workprint. */
+function networkCard() {
+  const n = network
+  const way = (key, name, about) => {
+    const set = h('input', { type: 'checkbox', role: 'switch', checked: n[key], 'aria-label': name }), found = n.addresses.some((a) => a.way === key)
+    set.onchange = () => { set.blur(); setNetwork({ tailscale: n.tailscale, lan: n.lan, [key]: set.checked }) }
+    return h('div.box.top', {}, h('div', {}, h('b', {}, name), h('small', {}, n[key] && !found ? 'On, but this Mac isn\'t connected to it now' : about)), set)
+  }
+  const on = n.addresses.filter((a) => a.on)
+  return h('section', {}, h('h2', {}, 'Agents on other computers'), h('p', {}, 'They edit, render and export here, and send files here themselves. Off, only this Mac can connect.'),
+    h('div.list', {}, way('tailscale', 'Over Tailscale', 'Your own computers, encrypted'), way('lan', 'This network', 'Your home or office. Others on it could read what is sent')),
+    ...on.map((a) => h('div.box', {}, h('small.address', {}, `${a.url}/mcp`), h('div.do', {},
+      copyButton(`workprint join ${a.url} ${n.key}`, 'Copy for a computer with Workprint'),
+      copyButton(`claude mcp add --transport http workprint ${a.url}/mcp --header "Authorization: Bearer ${n.key}"`, 'Copy for Claude Code')))),
+    on.length ? h('div.ask', {}, h('p', {}, 'What you copy holds a key. Anyone with it can edit here.'), h('button.quiet', { onclick: () => { setNetwork(null, true); toast('Made a new key. Computers that connected before have to be added again') } }, 'New key')) : null)
+}
 const setups = {}
 async function syncAgents(change = {}) {
   try { known = await invoke('agents', change) } catch (error) { toast(String(error), { bad: true }); return }
@@ -570,11 +659,11 @@ async function drawAgents() {
       h('section', {}, h('h2', {}, 'Try asking'), ...['Make a 30 second film from the clips in my Movies folder.', 'Put my footage on a floating 3D screen with a neon title.', 'Cut everything where nothing happens, then export it.'].map((t) => h('div.ask', {}, h('p', {}, t), copyButton(t))))),
     h('div', {}, ...(open
       ? [h('section', {}, h('div', {}, h('button', { onclick: () => { skill = null; drawAgents() } }, 'Back')), h('pre', {}, open.text))]
-      : [h('section', {}, h('h2', {}, 'Other computers'), h('p', {}, 'Link a Linux computer to render Blender and CUDA scenes on it. It needs Workprint installed, and your SSH key.'),
+      : [network ? networkCard() : null, h('section', {}, h('h2', {}, 'Render elsewhere'), h('p', {}, 'Link a Linux computer to render Blender and CUDA scenes on it. It needs Workprint installed, and your SSH key.'),
           ...view.machines.map(machineCard),
           h('div.ask', {}, target, h('button', { disabled: !!linking, onclick: add }, linking ? 'Linking' : 'Link'))),
         h('section', {}, h('h2', {}, 'Skills'), h('p', {}, 'Guides your agents read before they start. Ask one to save a new skill when it learns how you like things done.'),
-          h('div', {}, ...skills.map((s) => h('button.skill', { onclick: () => { skill = s.name; drawAgents() } }, h('b', {}, s.name), h('span', {}, s.description)))))])))
+          h('div', {}, ...skills.map((s) => h('button.skill', { onclick: () => { skill = s.name; drawAgents() } }, h('b', {}, s.name), h('span', {}, s.description)))))].filter(Boolean))))
 }
 
 // ---- Everything
@@ -605,10 +694,12 @@ function drawExport(now) {
 
 function update(next) {
   const was = view?.export.state
-  const before = view && JSON.stringify([view.data.film, watching ? null : film().clips])
+  const pictures = (f) => JSON.stringify([f.id, f.clips, f.layers]), sound = (f) => JSON.stringify([f.id, f.clips, f.layers, f.sounds])
+  const before = view && [pictures(film()), sound(film())]
   view = next
   if (watching && !asset(watching)) { watching = null; player.load(parts(), filmTime) }
-  else if (!watching && JSON.stringify([view.data.film, film().clips]) !== before) player.load(parts(), player.time)
+  else if (!watching && pictures(film()) !== before?.[0]) player.load(parts(), player.time)
+  if (!watching && sound(film()) !== before?.[1]) mixSound()
   // Leave a form alone while it is being filled in.
   if (document.body.dataset.page !== 'designs' || !openDesign || !design(openDesign)) draw()
   if (was === 'running' && view.export.state === 'done') toast('Exported', { button: 'Show in Finder', act: () => invoke('reveal', { what: 'export' }) })
@@ -621,8 +712,8 @@ const mute = () => { player.muted = !player.muted; setIcon('mute', player.muted 
 const split = () => act('split', { time: player.time })
 async function full(on = !document.body.classList.contains('full')) { document.body.classList.toggle('full', on); await window.__TAURI__.window.getCurrentWindow().setFullscreen(on); layout() }
 $('play').onclick = toggle
-$('stage').onclick = () => player.parts.length && toggle()
-$('stage').ondblclick = () => player.parts.length && full()
+$('stage').onclick = () => !player.empty && toggle()
+$('stage').ondblclick = () => !player.empty && full()
 $('nothing').onclick = (e) => e.stopPropagation()
 $('to-prev').onclick = () => jump(-1)
 $('to-next').onclick = () => jump(1)
@@ -630,28 +721,34 @@ $('split').onclick = split
 $('delete').onclick = removeChosen
 $('mute').onclick = mute
 $('full').onclick = () => full()
-$('back').onclick = () => watch(null, 0, false)
+$('back').onclick = () => watch(null, undefined, false)
 $('add').onclick = addStretch
 $('undo').onclick = () => act('undo')
 $('redo').onclick = () => act('redo')
 $('import').onclick = addFiles
 $('find').oninput = (e) => { query = e.target.value; drawAssets() }
-$('export').onclick = () => act(view.export.state === 'running' ? 'cancel_export' : 'export')
+$('export').onclick = () => {
+  if (view.export.state === 'running') return act('cancel_export')
+  const as = (name, args) => ({ name, act: () => act('export', args) })
+  menu($('export'), [as('1080p video', {}), as('For YouTube, at its loudness', { loudness: -14 }), as('4K video', { height: 2160 }), as('Small file, 720p', { height: 720, quality: 'small' }),
+    ...(film().overlays.some((o) => o.caption) ? ['-', as('Subtitles in their own file', { subtitles: 'file' })] : [])])
+}
 $('film-name').onclick = () => {
-  if (watching && document.body.dataset.page === 'watch') return watch(null, 0, false)
+  if (watching && document.body.dataset.page === 'watch') return watch(null, undefined, false)
   const name = h('input', { value: film().name, 'aria-label': 'Film name' })
   name.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') { $('menu').hidden = true; if (name.value.trim()) act('rename_film', { name: name.value.trim() }) } }
   menu($('film-name'), [name, '-', ...view.data.films.map((f) => ({ name: f.name, on: f.id === view.data.film, act: () => { player.time = 0; act('open_film', { film: f.id }) } })), '-',
     { name: 'New film', act: () => { player.time = 0; act('new_film', { name: 'Untitled' }) } }, ...(view.data.films.length > 1 ? [{ name: 'Delete this film', act: () => act('delete_film', { film: view.data.film }) }] : [])])
 }
-for (const b of document.querySelectorAll('nav button')) b.onclick = () => { openDesign = openScene = null; go(b.dataset.go) }
+for (const b of document.querySelectorAll('nav button')) b.onclick = () => { if (b.dataset.go === 'agents') setNetwork()
+  openDesign = openScene = null; arriving = matchMedia('(prefers-reduced-motion: reduce)').matches ? null : 0; go(b.dataset.go); arriving = null }
 
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { if (!$('menu').hidden) $('menu').hidden = true; else if (document.body.classList.contains('full')) full(false); else if (chosen) choose(null); return }
   if (e.target.matches('input, textarea, select')) return
   if (e.metaKey && e.key.toLowerCase() === 'z') { e.preventDefault(); act(e.shiftKey ? 'redo' : 'undo'); return }
   if (e.metaKey && e.key === 'o') { e.preventDefault(); addFiles(); return }
-  if (e.metaKey || e.ctrlKey || document.body.dataset.page !== 'watch' || !player.parts.length || !$('menu').hidden) return
+  if (e.metaKey || e.ctrlKey || document.body.dataset.page !== 'watch' || player.empty || !$('menu').hidden) return
   const step = e.shiftKey ? 1 : 1 / 30
   const keys = {
     ' ': toggle, k: toggle, j: () => player.seek(player.time - 5), l: () => player.seek(player.time + 5), m: mute, f: () => full(),
@@ -666,8 +763,13 @@ player.addEventListener('state', () => { setIcon('play', player.playing ? 'pause
 player.addEventListener('trouble', () => toast("macOS can't play this file", { bad: true }))
 let shown
 player.addEventListener('time', () => {
-  for (const loop of loops) if (loop.running && document.body.dataset.page === 'designs') loop.frame.seek(((performance.now() - loop.start) / 1000) % (loop.d.duration + 0.6))
-  if (!view || document.body.dataset.page !== 'watch' || !player.parts.length) return
+  if (document.body.dataset.page === 'designs') for (const loop of loops) {
+    if (!loop.running) continue
+    const time = Math.max(0, performance.now() - loop.start) / 1000, rest = loop.d.duration * 0.6
+    if (loop.once && time >= rest) loop.running = false
+    loop.frame.seek(loop.once ? Math.min(time, rest) : time % (loop.d.duration + 0.6))
+  }
+  if (!view || document.body.dataset.page !== 'watch' || player.empty) return
   drawOver()
   $('head').style.left = `${(player.time / total()) * width()}px`
   const text = `${clock(player.time, true)}/${clock(total(), true)}`
@@ -677,7 +779,8 @@ player.addEventListener('time', () => {
 const aura = $('aura').getContext('2d', { alpha: false })
 setInterval(() => {
   if (document.hidden || document.body.dataset.page !== 'watch' || document.body.classList.contains('full')) return
-  if (player.parts.length && player.now.readyState > 1) { aura.globalAlpha = .35; aura.drawImage(player.now, 0, 0, 32, 18) }
+  const now = player.now
+  if (now && (now.readyState > 1 || now.naturalWidth)) { aura.globalAlpha = .35; aura.drawImage(now, 0, 0, 32, 18) }
 }, 120)
 // Tell agents what the user is looking at.
 setInterval(() => view && invoke('watching', { now: { showing: document.body.dataset.page === 'watch' ? watching ? { asset: watching, name: asset(watching).name } : 'the film' : document.body.dataset.page, time: +player.time.toFixed(2), playing: player.playing, selected: chosen } }), 1000)
@@ -696,7 +799,7 @@ await listen('rendering', ({ payload: { scene: id, now } }) => {
   for (const step of document.querySelectorAll(`[data-step="${id}"]`)) step.textContent = now.step
 })
 await listen('setup', ({ payload: { machine, engine, now } }) => { if (now?.state === 'running') { setups[`${machine}/${engine}`] = now; if (document.body.dataset.page === 'agents') drawAgents() } })
-await listen('play', ({ payload: p }) => { watch(p.asset ?? null, p.time ?? 0, false); if (p.time != null) player.seek(p.time); if (!p.paused) player.play() })
+await listen('play', ({ payload: p }) => { watch(p.asset ?? null, p.time ?? undefined, false); if (!p.paused) player.play() })
 await listen('opened', (e) => opened(e.payload, !e.payload.dropped || document.body.dataset.page === 'watch'))
 await listen('trouble', (e) => toast(e.payload, { bad: true }))
 await listen('tauri://drag-enter', () => document.body.classList.add('dropping'))
@@ -704,3 +807,4 @@ for (const name of ['tauri://drag-leave', 'tauri://drag-drop']) await listen(nam
 update(await invoke('view'))
 go('watch')
 syncAgents()
+setNetwork()

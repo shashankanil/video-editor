@@ -62,8 +62,9 @@ body[data-page=assets] #assets, body[data-page=designs] #designs, body[data-page
 .playing #aura { opacity: .62 }
 #stage { flex: 1; min-height: 0; position: relative; margin: 2px 22px 0 }
 #screen { position: absolute; left: 50%; top: 50%; translate: -50% -50%; overflow: hidden; background: #000; border-radius: 10px; box-shadow: 0 0 0 1px rgb(255 255 255/.07), 0 24px 70px rgb(0 0 0/.55) }
-#screen video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; visibility: hidden }
-#screen video.on { visibility: visible }
+#pictures { position: absolute; inset: 0; isolation: isolate }
+.slot { position: absolute; overflow: hidden; isolation: isolate; visibility: hidden }
+.slot video, .slot img { position: absolute; max-width: none; object-fit: fill } .slot i { position: absolute; inset: 0; mix-blend-mode: multiply }
 #over { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none }
 #over iframe { position: absolute; border: 0; color-scheme: normal; background: transparent }
 #nothing { position: absolute; inset: 0 0 20px; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; background: radial-gradient(60% 70% at 50% 45%, #12101c, var(--bg)); border: 1px solid var(--line); border-radius: 14px }
@@ -82,10 +83,15 @@ body[data-page=assets] #assets, body[data-page=designs] #designs, body[data-page
 
 #strip { flex: none; padding: 0 22px 18px; position: relative }
 #track { position: relative; touch-action: none }
-#lane { position: relative; height: 26px }
-#lane:empty { height: 6px }
+#lane { position: relative; min-height: 6px }
 .placed { position: absolute; top: 0; height: 21px; border-radius: 5px; background: #1b1a2a; box-shadow: inset 0 0 0 1px #34324c; color: #d4d1f0; font-size: 11px; line-height: 21px; padding: 0 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 6px }
 .placed.on { background: var(--red); color: var(--on-red); box-shadow: none; font-weight: 600 }
+#lane .row-of { position: relative; height: 25px }
+#sounds .row-of { position: relative; height: 25px; top: 4px } #sounds:not(:empty) { padding-bottom: 4px }
+.placed.layer { background: #16242c; box-shadow: inset 0 0 0 1px #2b4552; color: #cfe6ee } .placed.sound { background: #221b2c; box-shadow: inset 0 0 0 1px #433556; color: #e2d6f0 } .placed.line { padding: 0 4px; font-size: 10px; opacity: .8 }
+#clips .join { position: absolute; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -9px; border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 1px #4a4966; z-index: 2; pointer-events: none; overflow: hidden }
+#clips .join::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #0000 25%, #d4d1f0) } #clips .join.black::before { background: linear-gradient(90deg, #d4d1f0, #000 45% 55%, #d4d1f0) }
+.clip .says { position: absolute; left: 5px; bottom: 4px; background: rgb(7 7 12/.8); border-radius: 4px; padding: 0 5px; font-size: 10px; font-variant-numeric: tabular-nums }
 #clips { position: relative; height: 60px }
 .clip { position: absolute; top: 0; bottom: 0; border-radius: 7px; overflow: hidden; background: var(--raised); display: flex; border-right: 2px solid var(--bg) }
 .clip img { height: 100%; flex: none; object-fit: cover; pointer-events: none }
@@ -109,6 +115,7 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 15px; height:
 input[type=checkbox] { appearance: none; flex: none; width: 36px; height: 21px; padding: 0; border-radius: 11px; background: #2a2a39; border: 0; position: relative; transition: background .18s }
 input[type=checkbox]::after { content: ""; position: absolute; left: 3px; top: 3px; width: 15px; height: 15px; border-radius: 50%; background: var(--soft); transition: translate .18s, background .18s }
 input[type=checkbox]:checked { background: #0d5866 } input[type=checkbox]:checked::after { translate: 15px 0; background: var(--cyan); box-shadow: var(--cyan-glow) }
+#inspector .chips { flex-wrap: wrap } #inspector .chips button { padding: 5px 9px } #inspector h4 { margin: 4px 0 -6px; font-size: 12px; font-weight: 600 } #inspector details { margin: 0 } #inspector details[open] { display: grid; gap: 12px }
 .row { display: flex; gap: 8px } .row > * { flex: 1; min-width: 0 }
 
 .bar { display: flex; align-items: center; gap: 12px; margin-bottom: 18px } .bar input { max-width: 300px }
@@ -119,7 +126,8 @@ input[type=checkbox]:checked { background: #0d5866 } input[type=checkbox]:checke
 .thumb { position: relative; aspect-ratio: 16/9; border-radius: 10px; overflow: hidden; background: var(--raised); display: grid; place-items: center; color: var(--faint); margin-bottom: 9px; box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow .18s }
 .thumb img { width: 100%; height: 100%; object-fit: cover; grid-area: 1/1 } .thumb img.whole { object-fit: contain; padding: 12px }
 .thumb iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; pointer-events: none; color-scheme: normal }
-.thumb.film { background: radial-gradient(90% 120% at 25% 10%, #40304f, #1c1b30 55%, #0e0e18) }
+.thumb.film { background: radial-gradient(70% 90% at 80% 0, rgb(45 226 255/.2), transparent), radial-gradient(80% 110% at 10% 100%, rgb(255 59 92/.24), transparent), #14131f }
+.thumb img.behind { filter: brightness(.8) } #design-grid { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)) }
 .thumb svg { width: 28px; height: 28px }
 .open:hover .thumb { box-shadow: 0 0 0 1.5px var(--red), 0 0 24px rgb(255 59 92/.22) }
 .length { position: absolute; right: 7px; bottom: 7px; background: rgb(7 7 12/.8); border-radius: 5px; padding: 1px 6px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--ink) }
@@ -155,6 +163,7 @@ details { margin-top: 14px } summary { color: var(--soft); width: fit-content } 
 .box b { display: block; font-weight: 600 } .box small { color: var(--soft); font-size: 12px }
 .need { display: flex; align-items: center; gap: 9px; min-height: 28px } .need span { flex: 1 } .need button { padding: 4px 10px; font-size: 12px } .need small { text-align: right }
 .lamp { width: 7px; height: 7px; border-radius: 50%; background: #3a394c; flex: none } .lamp.on { background: var(--cyan); box-shadow: var(--cyan-glow) }
+.address { font: 12px/1.5 ui-monospace, monospace; color: var(--ink) !important; user-select: text; -webkit-user-select: text; overflow-wrap: anywhere } .do { display: flex; flex-wrap: wrap; gap: 8px }
 .ask { display: flex; align-items: center; gap: 12px } .ask > :first-child { flex: 1 }
 pre { margin: 0; user-select: text; -webkit-user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 ui-monospace, monospace; background: var(--raised); border-radius: 10px; padding: 14px; cursor: text }
 .skill { display: block; width: calc(100% + 24px); text-align: left; white-space: normal; background: none; box-shadow: none; padding: 10px 12px; margin: 0 -12px; border-radius: 9px } .skill:hover { background: var(--raised) }

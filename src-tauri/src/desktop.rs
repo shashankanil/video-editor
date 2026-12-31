@@ -1,6 +1,6 @@
 //! The Mac app: a window over the same [`App`] that agents use.
 
-use crate::{app::{App, Reply}, mcp, render::{Page, Renderer}, store::Engine, web::{self, Served}};
+use crate::{app::{App, Reply, lock}, mcp, net::{self, Open}, render::{Page, Renderer}, store::Engine, web::{self, Served}};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 #[cfg(debug_assertions)]
@@ -50,6 +50,14 @@ async fn link(app: Shared<'_>, ssh: String) -> Result<Value, String> { app.inner
 fn unlink(app: Shared, id: String) -> Result<(), String> { app.unlink_machine(&id).map_err(|e| e.to_string()) }
 #[tauri::command]
 async fn set_up(app: Shared<'_>, id: String, engine: Engine) -> Result<(), String> { app.inner().set_up_machine(&id, engine).await.map_err(|e| format!("{e:#}")) }
+
+/// Who may connect from other computers. Only the user can change it.
+#[tauri::command]
+fn network(app: Shared, open: Option<Open>, new_key: bool) -> Result<Value, String> {
+    if let Some(open) = open { open.keep().map_err(|e| e.to_string())?; }
+    if new_key { net::new_key(&app).map_err(|e| e.to_string())?; }
+    Ok(net::about(&lock(&app.token)))
+}
 
 /// Show a file the app made, an asset, or the skills folder in Finder.
 #[tauri::command]
@@ -114,7 +122,7 @@ pub fn main() {
                 let _ = handle.run_on_main_thread(move || answer.respond(response));
             });
         })
-        .invoke_handler(tauri::generate_handler![view, run, watching, answered, skills, agents, engines, link, unlink, set_up, reveal, tested])
+        .invoke_handler(tauri::generate_handler![view, run, watching, answered, skills, agents, engines, link, unlink, set_up, network, reveal, tested])
         .setup(|tauri| {
             let handle = tauri.handle();
             let test = std::env::var_os("WORKPRINT_HOME").map(PathBuf::from);

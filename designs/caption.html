@@ -1,8 +1,10 @@
-<!--{"name":"Caption","description":"One line of what is being said or shown, low in the frame.","duration":2.5,"fields":[{"key":"text","label":"Text","kind":"text","default":"We build each one by hand."}]}-->
+<!--{"name":"Caption","description":"What is being said, low in the frame. The words light up from first to last.","duration":2.5,"fields":[{"key":"text","label":"Text","kind":"text","default":"We build each one by hand."},{"key":"glow","label":"Glow","kind":"color","default":"#2de2ff"}]}-->
 <style>
-  .c { position: absolute; left: 8vw; right: 8vw; bottom: 9vh; text-align: center }
+  .c { position: absolute; left: 8vw; right: 8vw; bottom: 8vh; text-align: center; text-wrap: balance; font: 700 6vmin/1.62 ui-rounded, -apple-system, sans-serif; filter: drop-shadow(0 0 2.2vmin color-mix(in srgb, {{glow}} 40%, transparent)); animation: in .2s both }
   @media (max-aspect-ratio: 3/4) { .c { bottom: 21vh } }
-  span { background: rgb(12 12 14/.82); color: #fff; padding: .55em .8em; border-radius: .35em; font: 550 4.2vmin/1.6 -apple-system, sans-serif; box-decoration-break: clone; -webkit-box-decoration-break: clone; animation: in .18s both }
-  @keyframes in { from { opacity: 0 } }
+  .b { background: rgb(7 7 12/.86); padding: .22em .6em .26em; border-radius: .42em; box-decoration-break: clone; -webkit-box-decoration-break: clone }
+  .w { color: transparent; background: linear-gradient({{glow}}, {{glow}}) no-repeat 0 0/0 100%, linear-gradient(#fff, #fff); -webkit-background-clip: text; background-clip: text; animation: say calc(var(--duration)*.8) linear .1s both }
+  @keyframes say { from { background-size: 0 100%, 100% 100% } to { background-size: 100% 100%, 100% 100% } }
+  @keyframes in { from { opacity: 0; transform: translateY(1.5vmin) } }
 </style>
-<div class="c"><span>{{text}}</span></div>
+<div class="c"><span class="b"><span class="w">{{text}}</span></span></div>

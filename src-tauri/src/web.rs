@@ -3,7 +3,7 @@
 use crate::{app::App, media};
 use anyhow::Result;
 use include_dir::{Dir, include_dir};
-use std::{fs, io::{Read, Seek, SeekFrom}};
+use std::{fs, io::{Read, Seek, SeekFrom}, path::Path};
 
 static UI: Dir = include_dir!("$CARGO_MANIFEST_DIR/../ui");
 
@@ -20,6 +20,8 @@ impl Served {
 /// - `/ui/…` is part of the interface.
 /// - `/file/<asset>` is a file in the library.
 /// - `/frame/<asset>/<ms>` is a small still from it, kept for next time, and `/shot/<asset>/<ms>` a full one.
+///
+/// - `/mix/<name>` is the sound of a whole film.
 ///
 /// Nothing else on the computer can be read.
 pub fn serve(app: &App, path: &str, range: Option<&str>) -> Served {
@@ -46,6 +48,11 @@ fn answer(app: &App, path: &str, range: Option<&str>) -> Result<Served> {
     }
     let parts: Vec<&str> = path.split('/').collect();
     let (what, id) = match parts[..] { [what, id, ..] => (what, id), _ => return Ok(Served::missing()) };
+    // Mixes are named by what is in them: letters and digits, so nothing else can be reached.
+    if what == "mix" {
+        if !id.strip_suffix(".wav").is_some_and(|n| n.bytes().all(|b| b.is_ascii_alphanumeric())) { return Ok(Served::missing()); }
+        return part(&app.cache.join("sound").join(id), range);
+    }
     let Some((path, version)) = app.asset_file(id) else { return Ok(Served::missing()) };
     let ms = || parts.get(2).unwrap_or(&"0").parse::<u64>();
     match what {
@@ -57,19 +64,22 @@ fn answer(app: &App, path: &str, range: Option<&str>) -> Result<Served> {
                 Ok(known) => known,
                 Err(_) => { let new = media::frame(&path, ms as f64 / 1000.0, 320.0, false)?; let _ = fs::write(&file, &new); new }
             };
-            return Ok(Served::new(200, "image/jpeg", jpeg));
+            Ok(Served::new(200, "image/jpeg", jpeg))
         }
-        "shot" => return Ok(Served::new(200, "image/jpeg", media::frame(&path, ms()? as f64 / 1000.0, 1920.0, true)?)),
-        "file" => {}
-        _ => return Ok(Served::missing()),
+        "shot" => Ok(Served::new(200, "image/jpeg", media::frame(&path, ms()? as f64 / 1000.0, 1920.0, true)?)),
+        "file" => part(&path, range),
+        _ => Ok(Served::missing()),
     }
-    let mut file = fs::File::open(&path)?;
+}
+
+fn part(path: &Path, range: Option<&str>) -> Result<Served> {
+    let mut file = fs::File::open(path)?;
     let size = file.metadata()?.len();
     let Some((from, to)) = range.and_then(|v| v.strip_prefix("bytes=")).and_then(|v| v.split_once('-')) else {
         let mut body = vec![];
         // Only pictures are asked for whole; video players always ask for a range.
         file.take(64 << 20).read_to_end(&mut body)?;
-        return Ok(Served::new(200, media::mime(&path), body));
+        return Ok(Served::new(200, media::mime(path), body));
     };
     let last = size.saturating_sub(1);
     let (from, to) = match (from.parse::<u64>().ok(), to.parse::<u64>().ok()) {
@@ -83,7 +93,7 @@ fn answer(app: &App, path: &str, range: Option<&str>) -> Result<Served> {
     let mut body = vec![0; (to - from + 1) as usize];
     file.seek(SeekFrom::Start(from))?;
     file.read_exact(&mut body)?;
-    let mut served = Served::new(206, media::mime(&path), body);
+    let mut served = Served::new(206, media::mime(path), body);
     served.headers.extend([("Content-Range", format!("bytes {from}-{to}/{size}")), ("Accept-Ranges", "bytes".into())]);
     Ok(served)
 }

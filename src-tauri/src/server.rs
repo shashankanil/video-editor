@@ -11,6 +11,8 @@ const HELP: &str = "Workprint: a light video editor that AI agents use.
   workprint setup [blender] [cuda]   get what rendering needs (designs, three.js and shaders always work)
   workprint connect                  add it to the agents on this computer
   workprint serve                    run it (--host 127.0.0.1, --port 47800, --url https://its.address)
+  workprint network tailscale        let agents on your other computers in (or: lan, off)
+  workprint join <address> <key>     use the Workprint on another computer (or: off)
   workprint status                   what can be rendered here
   workprint mcp                      what agents start";
 
@@ -54,7 +56,9 @@ async fn serve(args: &[String]) -> Result<()> {
     let app: Arc<OnceLock<Arc<App>>> = Default::default();
     let known = app.clone();
     let page = Page::new(Arc::new(move |path, range| known.get().map_or_else(web::Served::missing, |app| web::serve(app, path, range))));
-    let opened = Arc::new(App::open(Box::new(|_, _| ()), home().join("exports"), home().join("cache"), address.clone(), Renderer::new(page))?);
+    let mut opened = App::open(Box::new(|_, _| ()), home().join("exports"), home().join("cache"), address.clone(), Renderer::new(page))?;
+    opened.named = option("--url").is_some();
+    let opened = Arc::new(opened);
     let _ = app.set(opened.clone());
     println!("Workprint {} is at {address}/mcp. Its key is in {}", env!("CARGO_PKG_VERSION"), home().join("token").display());
     if !["127.0.0.1", "localhost", "::1"].contains(&host.as_str()) && address.starts_with("http:") { eprintln!("Anyone on the way can read plain http. Use it only on a private network such as Tailscale, or put https in front."); }

@@ -1,7 +1,7 @@
-<!--{"name":"Logo","description":"A logo from the library, small in the top right corner.","duration":6,"fields":[{"key":"logo","label":"Image","kind":"image","default":""}]}-->
+<!--{"name":"Logo","description":"A logo from the library, lit up in the top right corner.","duration":6,"fields":[{"key":"logo","label":"Image","kind":"image","default":""},{"key":"glow","label":"Glow","kind":"color","default":"#2de2ff"}]}-->
 <style>
-  img { position: absolute; right: 4.5vmin; top: 4.5vmin; max-width: 18vmin; max-height: 12vmin; animation: in .4s both, out .4s calc(var(--duration) - .4s) forwards }
-  @keyframes in { from { opacity: 0 } }
+  img { position: absolute; right: 5.5vmin; top: 5.5vmin; max-width: 30vmin; max-height: 17vmin; filter: drop-shadow(0 0 .5vmin {{glow}}) drop-shadow(0 0 2.6vmin {{glow}}); animation: strike .7s linear both, out .4s calc(var(--duration) - .4s) forwards }
+  @keyframes strike { 0%, 14%, 26%, 42% { opacity: 0 } 15%, 25% { opacity: .6 } 43%, 58% { opacity: 1 } 59%, 66% { opacity: .5 } 67%, 100% { opacity: 1 } }
   @keyframes out { to { opacity: 0 } }
 </style>
 <img src="{{logo}}" alt="">

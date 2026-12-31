@@ -1,10 +1,11 @@
-<!--{"name":"Big number","description":"One figure worth remembering, with what it counts.","duration":3.5,"fields":[{"key":"number","label":"Number","kind":"text","default":"412"},{"key":"label","label":"What it counts","kind":"text","default":"boats since 1986"},{"key":"color","label":"Number color","kind":"color","default":"#ffffff"}]}-->
+<!--{"name":"Big number","description":"One figure worth remembering, bent out of glass tube, with what it counts.","duration":3.5,"fields":[{"key":"number","label":"Number","kind":"text","default":"412"},{"key":"label","label":"What it counts","kind":"text","default":"boats since 1986"},{"key":"color","label":"Glow","kind":"color","default":"#2de2ff"}]}-->
 <style>
-  .s { position: absolute; inset: 0; background: linear-gradient(90deg, rgb(0 0 0/.62), transparent 72%); animation: in .4s both, out .35s ease-in calc(var(--duration) - .35s) forwards }
-  .n { position: absolute; left: 7vw; top: 50%; translate: 0 -50%; color: #fff; animation: out .35s ease-in calc(var(--duration) - .35s) forwards }
-  b { display: block; color: {{color}}; font: 750 26vmin/.85 -apple-system, sans-serif; letter-spacing: -.06em; font-variant-numeric: tabular-nums; animation: up .7s cubic-bezier(.16,1,.3,1) both }
-  span { display: block; margin-top: 3vmin; font: 450 4.6vmin/1.2 -apple-system, sans-serif; animation: up .7s cubic-bezier(.16,1,.3,1) .16s both }
-  @keyframes up { from { opacity: 0; transform: translateY(5vmin) } }
+  .s { position: absolute; inset: 0; background: linear-gradient(90deg, rgb(7 7 12/.88), rgb(7 7 12/.6) 50%, transparent 92%); animation: in .4s both, out .35s ease-in calc(var(--duration) - .35s) forwards }
+  .n { position: absolute; left: 7vw; right: 5vw; top: 50%; translate: 0 -50%; color: #fff; animation: out .35s ease-in calc(var(--duration) - .35s) forwards }
+  b { display: block; color: #0a0a12; -webkit-text-stroke: 1.7vmin color-mix(in srgb, {{color}} 25%, #fff); paint-order: stroke fill; stroke-linejoin: round; font: 800 44vmin/.86 ui-rounded, -apple-system, sans-serif; letter-spacing: -.01em; font-variant-numeric: tabular-nums; filter: drop-shadow(0 0 .7vmin {{color}}) drop-shadow(0 0 3.4vmin {{color}}); animation: strike .8s linear both }
+  span { display: block; margin-top: 4.4vmin; font: 600 7vmin/1.15 ui-rounded, -apple-system, sans-serif; animation: up .7s cubic-bezier(.16,1,.3,1) .5s both }
+  @keyframes strike { 0%, 14%, 26%, 42% { opacity: 0 } 15%, 25% { opacity: .6 } 43%, 58% { opacity: 1 } 59%, 66% { opacity: .45 } 67%, 100% { opacity: 1 } }
+  @keyframes up { from { opacity: 0; transform: translateY(3vmin) } }
   @keyframes in { from { opacity: 0 } }
   @keyframes out { to { opacity: 0 } }
 </style>

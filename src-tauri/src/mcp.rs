@@ -1,8 +1,8 @@
 //! The local MCP server that agents connect to. Every tool ends in [`App::run`], as the window's do.
 
-use crate::{app::{self, App, Folder, Reply, blocking, lock}, connector::{There, pack}, media, scenes::{self, Job, Progress}, store::{Engine, new_id}};
+use crate::{app::{self, App, Folder, Reply, blocking, lock}, connector::{There, pack}, media, net, scenes::{self, Job, Progress}, store::{Engine, new_id}};
 use anyhow::{Context, Result as Any, ensure};
-use axum::{Json, Router, body::Body, extract::{DefaultBodyLimit, Path, Request, State}, http::{StatusCode, header}, middleware::{self, Next}, response::{IntoResponse, Response}, routing::{get, post, put}};
+use axum::{Json, Router, body::Body, extract::{DefaultBodyLimit, Path, Request, State}, http::{HeaderMap, StatusCode, header}, middleware::{self, Next}, response::{IntoResponse, Response}, routing::{get, post, put}};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use futures_util::StreamExt;
 use rmcp::{
@@ -15,19 +15,38 @@ use rmcp::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{borrow::Cow, collections::HashMap, path::PathBuf, sync::{Arc, LazyLock, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, time::Instant};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 pub const PORT: u16 = 47800;
 
 const INSTRUCTIONS: &str = "Workprint is a light video player that you can edit in. On the user's Mac they watch the film change as you work; on a server there is no window. \
-Start with get_state. Times are in seconds. A film is a list of clips (stretches of video assets) with designs placed on top. \
+Start with get_state. Times are in seconds. A film is a list of clips (stretches of videos, or pictures) with layers, designs and sounds placed on it. \
 Scenes are videos you make with code: three.js, shaders, Blender or CUDA. Rendering one puts a video in the library, ready to use as a clip. \
-You can't hear or watch video: use look and preview_scene to see frames, before and after you change something. \
+You can't hear or watch video. Use look to see frames, before and after you change something; transcribe and inspect to know what is said, how loud it is, and where it is silent or the shot changes. \
+Put related changes in one edit_batch, so the user can undo them together. \
 Source files are never changed, and every edit can be undone. \
-Read the matching guide with get_skill first: first-cut, tighten, finish, designs, scenes, blender, cuda, remote.";
+Read the matching guide with get_skill first: first-cut, tighten, sound, finish, designs, scenes, blender, cuda, remote.";
 
 /// Name, description, schema properties, required ones, and whether it only reads.
 type Spec = (&'static str, &'static str, Value, &'static [&'static str], bool);
+
+/// Tools from before 0.4 that others now do better. They still work, and aren't listed.
+const OLD: [(&str, &[&str]); 5] = [("trim_clip", &["clip", "start", "end"]), ("frame_clip", &["clip", "fill", "focus"]), ("move_clip", &["clip", "index"]), ("remove_clip", &["clip"]), ("remove_design", &["placed"])];
+
+/// A misspelt setting would otherwise be ignored, and the agent would think it had worked.
+pub fn known_fields(name: &str, args: &Value) -> Any<()> {
+    static KNOWN: LazyLock<HashMap<&str, Vec<String>>> = LazyLock::new(|| {
+        let own = |v: &Value| v.as_object().into_iter().flat_map(|o| o.keys().cloned()).collect::<Vec<_>>();
+        let mut all: HashMap<_, _> = specs().into_iter().map(|s| (s.0, own(&s.2))).chain(OLD.iter().map(|(n, f)| (*n, f.iter().map(|f| f.to_string()).collect()))).collect();
+        // One clip in set_clips.
+        all.insert("a clip", specs().iter().find(|s| s.0 == "set_clips").map(|s| own(&s.2["clips"]["items"]["properties"])).unwrap_or_default());
+        all
+    });
+    let known = KNOWN.get(name).with_context(|| format!("there is no edit called {name}"))?;
+    for key in args.as_object().into_iter().flat_map(|a| a.keys()).filter(|k| *k != "edit") { ensure!(known.contains(key), "{name} has no {key}; it has: {}", known.join(", ")); }
+    if name == "set_clips" { for clip in args["clips"].as_array().into_iter().flatten() { known_fields("a clip", clip)?; } }
+    Ok(())
+}
 
 fn specs() -> Vec<Spec> {
     let text = |d: &str| json!({"type": "string", "description": d});
@@ -35,6 +54,19 @@ fn specs() -> Vec<Spec> {
     let values = json!({"type": "object", "additionalProperties": {"type": "string"}, "description": "Field key to value. Image fields take an image asset's id."});
     let fill = json!({"type": "boolean", "description": "True (usual) fills the frame and crops the picture; false shows all of it with black bars"});
     let focus = num("When cropped, the part to keep: 0 is the left or top, 0.5 the middle, 1 the right or bottom");
+    let share = |d: &str| json!({"type": "number", "minimum": 0, "maximum": 1, "description": d});
+    let color = json!({"type": ["object", "null"], "additionalProperties": false, "description": "Colour correction: 1 leaves it as it is, and null takes it off", "properties": {"brightness": num("0 to 3"), "contrast": num("0 to 3"), "saturation": num("0 to 3; 0 is black and white"), "warmth": num("-1 cold to 1 warm; 0 leaves it")}});
+    let look = [
+        ("fill", fill), ("focus", focus),
+        ("zoom", num("1 is the usual framing, 2 is twice as close; up to 8")), ("x", share("Where to zoom in: 0 left, 1 right")), ("y", share("0 top, 1 bottom")),
+        ("to", json!({"type": ["object", "null"], "additionalProperties": false, "properties": {"zoom": num("1 to 8"), "x": share("0 left, 1 right"), "y": share("0 top, 1 bottom")}, "description": "Glide to this framing by the end of the clip: a slow push in, or a pan. null stops it"})),
+        ("speed", num("0.25 to 4; voices keep their pitch. The clip gets shorter or longer")), ("volume", num("1 is as recorded, 0 silent, up to 4")),
+        ("join", json!({"type": ["object", "null"], "required": ["kind", "seconds"], "additionalProperties": false, "properties": {"kind": {"type": "string", "enum": ["dissolve", "black"]}, "seconds": num("0.05 to 5; 0.5 is usual")}, "description": "How it takes over from the clip before: dissolve, or dip to black. On the first clip it is a fade in. Film times don't change. null is a plain cut"})),
+        ("fade_out", num("Seconds of fading to black at its end, for the last clip")), ("color", color)];
+    let with_look = |first: Value| { let mut all = first; for (key, value) in &look { all[*key] = value.clone(); } all };
+    let place = |first: Value| { let mut all = first; for (key, value) in [("x", share("Middle, across the frame. 0.5 if left out")), ("y", share("Middle, down the frame")), ("width", share("Share of the frame's width; 1 covers it. A corner picture is about 0.3")), ("height", share("Left out, it keeps the file's shape. Another shape crops it")), ("opacity", share("1 is solid")), ("fade", num("Seconds to appear and to go")), ("volume", num("Its own sound: 0 (usual) to 4"))] { all[key] = value; } all };
+    let ids = json!({"type": "array", "items": {"type": "string"}, "minItems": 1});
+    let line = json!({"type": "object", "required": ["start", "end", "text"], "additionalProperties": false, "properties": {"start": num("Film time"), "end": num("Film time"), "text": text("What is said")}});
     let files = json!({"type": "object", "additionalProperties": {"type": "string"}, "description": "A name for the code to use, and the asset id of the video, image or model: {\"clip\": \"a1b2\"}"});
     let mut knob = json!({"type": "object", "required": ["key", "label", "kind", "default"], "properties": {"key": text("Name in the code"), "label": text("Shown to the user"), "kind": {"type": "string", "enum": ["text", "color", "number"]}, "default": text("Starting value, as text"), "min": num("For numbers"), "max": num("For numbers")}});
     knob["additionalProperties"] = false.into();
@@ -43,22 +75,24 @@ fn specs() -> Vec<Spec> {
     let field = json!({"type": "object", "required": ["key", "label", "kind", "default"], "properties": {
         "key": text("Used as {{key}} in the HTML"), "label": text("Shown to the user"), "kind": {"type": "string", "enum": ["text", "color", "image"]}, "default": text("Starting value")}});
     vec![
-        ("get_state", "The open film with each clip's place in it, the designs on it, the other films, and what the user is watching.", json!({}), &[], true),
+        ("get_state", "The open film: each clip and where it is, the layers, designs, sounds and subtitles on it. Also the other films, and what the user is watching. Settings left at their usual value aren't listed.", json!({}), &[], true),
         ("list_assets", "The library of videos, sounds, images and 3D models.", json!({"query": text("Match names, notes and tags"), "kind": {"type": "string", "enum": ["video", "audio", "image", "model"]}}), &[], true),
-        ("import_assets", "Add files, or folders of files, on Workprint's computer to the library. Files stay where they are.", json!({"paths": {"type": "array", "items": {"type": "string"}, "description": "Absolute paths"}}), &["paths"], false),
+        ("import_assets", "Add files, or folders of files, to the library. They stay where they are. After `workprint join`, files on your computer are sent to Workprint's. If you reached Workprint by its web address, use upload_url instead.", json!({"paths": {"type": "array", "items": {"type": "string"}, "description": "Absolute paths"}}), &["paths"], false),
         ("update_asset", "Rename an asset in the library, or note what is in it. Notes and tags are searchable.", json!({"asset": text("Asset id"), "name": text("New name"), "note": text("What the file shows"), "tags": {"type": "array", "items": {"type": "string"}}}), &["asset"], false),
         ("remove_asset", "Take an asset out of the library. The file is not deleted.", json!({"asset": text("Asset id")}), &["asset"], false),
-        ("look", "See frames. Give an asset id to see the source file, or leave it out to see the finished film with its designs. At most 12 times per call.", json!({"asset": text("Asset id"), "times": {"type": "array", "items": {"type": "number"}, "maxItems": 12, "description": "Seconds"}}), &["times"], true),
+        ("look", "See frames. Give an asset id to see the source file, or leave it out to see the finished film with everything on it. At most 12 times per call.", json!({"asset": text("Asset id"), "times": {"type": "array", "items": {"type": "number"}, "maxItems": 12, "description": "Seconds"}}), &["times"], true),
+        ("inspect", "Know what you can't hear. Give an asset id for a file (times are in the file), or leave it out for the film (film times, ready for cut_ranges). loudness: LUFS and peak of the whole file or film. silence: where nothing is said or heard, in clips that have sound. In the film, music with duck is not counted. waveform: levels in dB. shots: where a file's picture cuts. speech: what is said and when, after transcribe.", json!({"asset": text("Asset id"), "want": {"type": "array", "minItems": 1, "items": {"type": "string", "enum": ["loudness", "silence", "waveform", "shots", "speech"]}}, "from": num("Only from here"), "to": num("Only up to here"), "least": num("Shortest silence, 0.4 s if left out"), "under": num("What counts as silent, in dB. Left out, it is worked out from the recording"), "words": {"type": "boolean", "description": "Speech word by word as [start, end, word], for exact cuts"}}), &["want"], true),
+        ("transcribe", "Turn speech into text with times, on Workprint's own computer. The first time it downloads 190 MB; tell the user. Waits 40 seconds at most. Still running? Call it again. Then read it with inspect.", json!({"assets": {"type": "array", "items": {"type": "string"}, "description": "Asset ids; the film's clips if left out. Name a voice-over yourself"}, "language": text("A code such as en or hi, if it guessed wrong")}), &[], false),
         ("play", "Control what the user sees. Opens an asset, or the film if no asset is given.", json!({"asset": text("Asset id"), "time": num("Go to this time first"), "paused": {"type": "boolean", "description": "Go there without playing"}}), &[], false),
         ("new_film", "Start a new, empty film and open it.", json!({"name": text("Name")}), &["name"], false),
         ("open_film", "Open another film.", json!({"film": text("Film id")}), &["film"], false),
         ("rename_film", "Rename the open film.", json!({"name": text("Name")}), &["name"], false),
-        ("set_clips", "Replace every clip in the film with this list, in order. Best for a first cut.", json!({"clips": {"type": "array", "items": {"type": "object", "required": ["asset"], "properties": {"asset": text("Video asset id"), "start": num("Start in the source"), "end": num("End in the source"), "fill": fill, "focus": focus}}}}), &["clips"], false),
-        ("add_clip", "Add a stretch of a video to the film.", json!({"asset": text("Video asset id"), "start": num("Start in the source"), "end": num("End in the source"), "index": {"type": "integer", "minimum": 0, "description": "Position in the film; the end if left out"}}), &["asset"], false),
-        ("trim_clip", "Set where a clip starts and ends in its source.", json!({"clip": text("Clip id"), "start": num("Start in the source"), "end": num("End in the source")}), &["clip", "start", "end"], false),
-        ("frame_clip", "Choose how a clip sits in the film's frame. Matters when their shapes differ.", json!({"clip": text("Clip id"), "fill": fill, "focus": focus}), &["clip"], false),
-        ("move_clip", "Move a clip to another position.", json!({"clip": text("Clip id"), "index": {"type": "integer", "minimum": 0}}), &["clip", "index"], false),
-        ("remove_clip", "Remove a clip and close the gap.", json!({"clip": text("Clip id")}), &["clip"], false),
+        ("delete_film", "Delete a film. The files in it stay in the library.", json!({"film": text("Film id")}), &["film"], false),
+        ("edit_batch", "Make several changes as one, all or nothing, with one undo. Each has \"edit\" (the name of any tool here that changes the film, a design or a scene) and that tool's arguments: [{\"edit\": \"add_clip\", \"asset\": \"a1\"}, {\"edit\": \"update_clip\", \"clip\": \"$0\", \"speed\": 2}]. $0 is the id the first one made, $1 the second; an edit that makes several things has none. They happen in order, so times are those after the edits before it.", json!({"edits": {"type": "array", "minItems": 1, "maxItems": 500, "items": {"type": "object", "required": ["edit"], "properties": {"edit": {"type": "string"}}}}}), &["edits"], false),
+        ("set_clips", "Replace every clip in the film with this list, in order. Best for a first cut.", json!({"clips": {"type": "array", "items": {"type": "object", "required": ["asset"], "additionalProperties": false, "properties": with_look(json!({"asset": text("Video or image asset id"), "start": num("Start in the source"), "end": num("End in the source; for an image, how long it shows")}))}}}), &["clips"], false),
+        ("add_clip", "Add a stretch of a video, or a picture, to the film.", with_look(json!({"asset": text("Video or image asset id"), "start": num("Start in the source"), "end": num("End in the source; for an image, how long it shows"), "index": {"type": "integer", "minimum": 0, "description": "Position in the film; the end if left out"}})), &["asset"], false),
+        ("update_clip", "Change a clip: trim it, move it, or set how it looks and sounds. Only what you give changes. What sits on the film keeps to the picture it is on.", with_look(json!({"clip": text("Clip id"), "start": num("New start in the source"), "end": num("New end in the source"), "index": {"type": "integer", "minimum": 0, "description": "New position in the film"}})), &["clip"], false),
+        ("remove", "Take clips, layers, designs or sounds off the film. A clip's gap closes.", json!({"ids": ids}), &["ids"], false),
         ("split", "Cut the clip at a film time in two.", json!({"time": num("Film time")}), &["time"], false),
         ("cut_ranges", "Remove stretches of the film and close the gaps. All times are film times from before this call.", json!({"ranges": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": "[[start, end], ...]"}}), &["ranges"], false),
         ("list_designs", "The designs that can be placed on a film (titles, captions, cards), with their fields.", json!({}), &[], true),
@@ -67,7 +101,11 @@ fn specs() -> Vec<Spec> {
         ("delete_design", "Delete a design the user or an agent made.", json!({"design": text("Design id")}), &["design"], false),
         ("add_design", "Place a design on the film.", json!({"design": text("Design id"), "at": num("Film time"), "duration": num("Seconds"), "values": values}), &["design", "at"], false),
         ("update_design", "Change a design placed on the film.", json!({"placed": text("Id of the placed design, from get_state"), "at": num("Film time"), "duration": num("Seconds"), "values": values}), &["placed"], false),
-        ("remove_design", "Take a placed design off the film.", json!({"placed": text("Id of the placed design")}), &["placed"], false),
+        ("add_sound", "Put music, a voice or an effect under the film. It plays with the clips' own sound. Set duck to about 0.25 so music drops while people speak.", json!({"asset": text("Sound or video asset id"), "at": num("Film time; the start if left out"), "start": num("Start in the file"), "end": num("End in the file; to the end of the film if left out"), "volume": num("1 is as recorded, up to 4. Music under speech: about 0.4"), "fade_in": num("Seconds"), "fade_out": num("Seconds"), "duck": share("How loud to stay while clips, or sounds that don't drop, are heard. 1 (usual) never drops")}), &["asset"], false),
+        ("update_sound", "Change a sound placed on the film. Only what you give changes.", json!({"sound": text("Id of the placed sound"), "at": num("Film time"), "start": num("Start in the file"), "end": num("End in the file"), "volume": num("0 to 4"), "fade_in": num("Seconds"), "fade_out": num("Seconds"), "duck": share("1 never drops")}), &["sound"], false),
+        ("add_layer", "Show a video or picture over the film: a cutaway that covers it while the sound goes on, a face in a corner, or a logo. Designs are drawn above it.", place(json!({"asset": text("Video or image asset id"), "at": num("Film time"), "duration": num("Seconds, 4 if left out"), "start": num("Start in the file")})), &["asset", "at"], false),
+        ("update_layer", "Change a layer. Only what you give changes.", place(json!({"layer": text("Layer id"), "at": num("Film time"), "duration": num("Seconds"), "start": num("Start in the file")})), &["layer"], false),
+        ("set_captions", "Put subtitles on the film, in place of any before. Give one of: from_speech (after transcribe), srt, or lines. An empty list takes them off. Do this after cutting. To fix a word, update_design that line.", json!({"from_speech": {"type": "boolean"}, "srt": text("The text of an .srt or .vtt file"), "lines": {"type": "array", "items": line}, "design": text("Design id: subtitle (usual, plain), caption (words light up), or your own with a text field"), "values": values}), &[], false),
         ("list_scenes", "The starters (ready-made scenes to begin from) and the scenes made so far: which engine each uses, the video asset each one made, and whether its code has changed since (stale).", json!({}), &[], true),
         ("start_scene", "Make a scene from a starter. The quickest way to something that looks good. Then update_scene to turn its knobs, or get_scene and save_scene to change its code.", json!({"starter": text("Starter id, from list_scenes"), "name": text("Name"), "files": files, "values": values}), &["starter"], false),
         ("update_scene", "Change a scene's knobs (values), files, name or length without touching its code.", json!({"scene": text("Scene id"), "name": text("Name"), "duration": num("Seconds"), "files": files, "values": values}), &["scene"], false),
@@ -81,11 +119,12 @@ fn specs() -> Vec<Spec> {
         ("list_environments", "Which engines (three, shader, blender, cuda) are ready here and on linked computers, and how setting one up is going.", json!({}), &[], true),
         ("set_up_environment", "Download and install what an engine needs on Workprint's computer, in Workprint's own folder. Tell the user the size first. Returns at once; follow it with list_environments.", json!({"engine": engine}), &["engine"], false),
         ("upload_url", "When you are on a different computer from Workprint: get a link to send it a file with curl.", json!({"name": text("File name with its ending, like beach.mp4")}), &["name"], false),
-        ("download_url", "When you are on a different computer from Workprint: get a link to an asset, or to the last export if no asset is given.", json!({"asset": text("Asset id")}), &[], false),
-        ("undo", "Undo the last edit, whoever made it.", json!({}), &[], false),
-        ("redo", "Redo the last undone edit.", json!({}), &[], false),
-        ("export", "Start exporting the film to an MP4. Returns at once; then call export_status, which gives the path.", json!({}), &[], false),
+        ("download_url", "When you are on a different computer from Workprint: get a link to an asset, or to the last export if no asset is given, and to its .srt.", json!({"asset": text("Asset id")}), &[], false),
+        ("undo", "Undo the last edit, whoever made it.", json!({"steps": {"type": "integer", "minimum": 1, "description": "How many; 1 if left out"}}), &[], false),
+        ("redo", "Redo the last undone edit.", json!({"steps": {"type": "integer", "minimum": 1}}), &[], false),
+        ("export", "Start exporting the film to an MP4. Returns at once; then call export_status, which gives the path.", json!({"name": text("File name; the film's name if left out"), "height": {"type": "integer", "minimum": 240, "maximum": 2160, "description": "The film's own if left out, which is 1080"}, "quality": {"type": "string", "enum": ["small", "high", "best"], "description": "high if left out"}, "loudness": num("Bring the whole film to this many LUFS: -14 suits YouTube, -16 podcasts. Left out, it stays as mixed"), "subtitles": {"type": "string", "enum": ["drawn", "file", "both"], "description": "On the picture (usual), as an .srt beside it, or both"}}), &[], false),
         ("export_status", "Waits for the export, 40 seconds at most, and says where the file is. Still running? Call it again; never sleep.", json!({}), &[], true),
+        ("cancel_export", "Stop the export.", json!({}), &[], false),
         ("list_skills", "The guides to doing a job well here, and the user's own skills.", json!({}), &[], true),
         ("get_skill", "Read a skill.", json!({"skill": text("Skill name")}), &["skill"], true),
         ("save_skill", "Write a skill of the user's own, when they ask you to remember a way of working.", json!({"skill": text("Lowercase name with hyphens"), "description": text("When to use it"), "text": text("The guide, in Markdown")}), &["skill", "description", "text"], false),
@@ -146,15 +185,21 @@ impl ServerHandler for Server {
     }
 
     async fn list_tools(&self, _: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
+        if let Self::There(there) = self {
+            let there = there.clone();
+            if let Ok(Ok(Some(list))) = tokio::task::spawn_blocking(move || there.tools()).await.map(|v| v.map(serde_json::from_value::<Vec<Tool>>).transpose()) { return Ok(ListToolsResult::with_all_items(list)); }
+        }
         Ok(ListToolsResult::with_all_items(tools()))
     }
 
     async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
-        if !specs().iter().any(|s| s.0 == request.name) {
+        if matches!(self, Self::Here(_)) && !specs().iter().any(|s| s.0 == request.name) && !OLD.iter().any(|o| o.0 == request.name) {
             return Err(ErrorData::invalid_params(format!("no tool named {}", request.name), None));
         }
         let args = Value::Object(request.arguments.unwrap_or_default());
-        let result = match self.run(request.name.to_string(), args, who(context.peer.peer_info().as_ref().map(|i| &i.client_info))).await {
+        let mut reply = self.run(request.name.to_string(), args, who(context.peer.peer_info().as_ref().map(|i| &i.client_info))).await;
+        if let (Self::Here(app), Some(parts)) = (self, context.extensions.get::<axum::http::request::Parts>()) { reply = from_there(app, &parts.headers, reply); }
+        let result = match reply {
             Ok(Reply::Text(text)) => CallToolResult::success(vec![ContentBlock::text(text)]),
             Ok(Reply::Json(value)) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
             Ok(Reply::Frames(frames)) => CallToolResult::success(frames.into_iter().flat_map(|(label, jpeg)| {
@@ -194,7 +239,7 @@ impl ServerHandler for Server {
 async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
     if request.headers().contains_key(header::ORIGIN) { return (StatusCode::FORBIDDEN, "Web pages can't connect.").into_response(); }
     let sent = request.headers().get(header::AUTHORIZATION).map(|v| Cow::from(v.as_bytes()));
-    let want = format!("Bearer {}", app.token);
+    let want = format!("Bearer {}", lock(&app.token));
     let same = sent.is_some_and(|s| s.len() == want.len() && s.iter().zip(want.as_bytes()).fold(0, |d, (a, b)| d | (a ^ b)) == 0);
     // Links carry their own secret, and the health check tells nothing.
     let open = ["/health", "/get/", "/put/"].iter().any(|p| request.uri().path().starts_with(p));
@@ -213,7 +258,7 @@ const LARGEST: u64 = 16 << 30;
 async fn keep(body: Body, to: &std::path::Path) -> Any<()> {
     let mut file = tokio::fs::OpenOptions::new().write(true).create_new(true).open(to).await?;
     let (mut data, mut size) = (body.into_data_stream(), 0);
-    while let Some(part) = data.next().await {
+    while let Some(part) = tokio::time::timeout(std::time::Duration::from_secs(60), data.next()).await.context("nothing more arrived for a minute")? {
         let part = part?;
         size += part.len() as u64;
         ensure!(size <= LARGEST, "that file is too large");
@@ -223,38 +268,62 @@ async fn keep(body: Body, to: &std::path::Path) -> Any<()> {
     ensure!(size > 0, "that file is empty");
     Ok(())
 }
-async fn give(file: PathBuf) -> Answer<Response> {
-    let open = tokio::fs::File::open(&file).await?;
+/// Send a file, or the rest of one, so a download that breaks off can go on (`curl -C -`).
+async fn give(file: PathBuf, headers: &HeaderMap) -> Answer<Response> {
+    let mut open = tokio::fs::File::open(&file).await?;
     let size = open.metadata().await?.len();
-    Ok(([(header::CONTENT_TYPE, media::mime(&file).to_string()), (header::CONTENT_LENGTH, size.to_string())], Body::from_stream(tokio_util::io::ReaderStream::with_capacity(open, 1 << 16))).into_response())
+    let from = headers.get(header::RANGE).and_then(|r| r.to_str().ok()?.strip_prefix("bytes=")?.strip_suffix('-')?.parse::<u64>().ok());
+    if from.is_some_and(|f| f >= size) { return Ok((StatusCode::RANGE_NOT_SATISFIABLE, [(header::CONTENT_RANGE, format!("bytes */{size}"))]).into_response()); }
+    if let Some(from) = from { open.seek(std::io::SeekFrom::Start(from)).await?; }
+    let body = Body::from_stream(tokio_util::io::ReaderStream::with_capacity(open, 1 << 16));
+    let mut answer = ([(header::CONTENT_TYPE, media::mime(&file).to_string()), (header::CONTENT_LENGTH, (size - from.unwrap_or(0)).to_string()), (header::ACCEPT_RANGES, "bytes".into())], body).into_response();
+    if let Some(from) = from {
+        *answer.status_mut() = StatusCode::PARTIAL_CONTENT;
+        answer.headers_mut().insert(header::CONTENT_RANGE, format!("bytes {from}-{}/{size}", size - 1).parse()?);
+    }
+    Ok(answer)
 }
 
 #[derive(Deserialize)]
 struct Call { name: String, #[serde(default)] args: Value, #[serde(default)] who: String }
-async fn run(State(app): State<Arc<App>>, Json(call): Json<Call>) -> Json<Value> {
+async fn run(State(app): State<Arc<App>>, headers: HeaderMap, Json(call): Json<Call>) -> Json<Value> {
     let who = if call.who.is_empty() { "Agent".into() } else { call.who };
-    Json(pack(app.run(call.name, call.args, who).await))
+    Json(pack(from_there(&app, &headers, app.clone().run(call.name, call.args, who).await)))
+}
+/// Links must work from the computer that asked for them.
+fn from_there(app: &App, headers: &HeaderMap, reply: Any<Reply>) -> Any<Reply> {
+    Ok(match (reply?, net::reached(headers).filter(|_| !app.named)) { (Reply::Json(value), Some(to)) if value["url"].is_string() => Reply::Json(net::readdress(value, &app.address, &to)), (reply, _) => reply })
 }
 
+/// An upload that hasn't arrived whole. It goes away however it ends; `App::open` clears what a crash left.
+struct Part(PathBuf);
+impl Drop for Part { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+
 async fn upload(State(app): State<Arc<App>>, Path((secret, name)): Path<(String, String)>, body: Body) -> Answer<Json<Value>> {
-    let pass = lock(&app.passes).remove(&secret).filter(|p| p.file.is_none() && p.made.elapsed().as_secs() < 3600).context("that link has been used or is too old; ask for a new one")?;
-    drop(pass);
+    let known = lock(&app.passes).get(&secret).is_some_and(|p| p.file.is_none() && p.made.elapsed().as_secs() < 3600);
+    if !known { return Err(anyhow::anyhow!("that link has been used or is too old; ask for a new one").into()); }
     let name = std::path::Path::new(&name).file_name().and_then(|n| n.to_str()).context("no file name")?.to_string();
     ensure_media(&name)?;
-    let folder = app.folder.join("uploads").join(new_id(""));
-    tokio::fs::create_dir_all(&folder).await?;
-    let file = folder.join(&name);
-    let added = async { keep(body, &file).await?; let path = file.clone(); blocking(move || media::probe(&path)).await }.await;
-    let asset = match added { Ok(asset) => asset, Err(e) => { let _ = tokio::fs::remove_dir_all(&folder).await; return Err(e.into()); } };
+    let uploads = app.folder.join("uploads");
+    let part = Part(uploads.join(new_id("part-")));
+    tokio::fs::create_dir_all(&part.0).await?;
+    let file = part.0.join(&name);
+    keep(body, &file).await?;
+    let mut asset = blocking(move || media::probe(&file)).await?;
+    // Only now is the link used up, so an upload that breaks off can be tried again.
+    if lock(&app.passes).remove(&secret).is_none() { return Err(anyhow::anyhow!("that link was used by another upload").into()); }
+    let folder = uploads.join(new_id(""));
+    std::fs::rename(&part.0, &folder)?;
+    asset.path = folder.join(&name);
     let asset = lock(&app.store).add_asset(asset)?;
     app.changed();
     Ok(Json(json!(asset)))
 }
 fn ensure_media(name: &str) -> Any<()> { ensure!(media::kind_of(name.as_ref()).is_some(), "Workprint can't open that kind of file"); Ok(()) }
 
-async fn download(State(app): State<Arc<App>>, Path((secret, _)): Path<(String, String)>) -> Answer<Response> {
+async fn download(State(app): State<Arc<App>>, headers: HeaderMap, Path((secret, _)): Path<(String, String)>) -> Answer<Response> {
     let file = lock(&app.passes).get(&secret).filter(|p| p.made.elapsed().as_secs() < 3600).and_then(|p| p.file.clone()).context("that link is too old; ask for a new one")?;
-    give(file).await
+    give(file, &headers).await
 }
 
 /// A scene sent here by another computer.
@@ -308,10 +377,10 @@ async fn start_job(State(app): State<Arc<App>>, Path(id): Path<String>) -> Answe
     Ok(Json(Value::Null))
 }
 async fn job_status(Path(id): Path<String>) -> Answer<Json<Value>> { Ok(Json(json!(*lock(&guest(&id)?.now)))) }
-async fn job_result(Path((id, name)): Path<(String, String)>) -> Answer<Response> {
+async fn job_result(headers: HeaderMap, Path((id, name)): Path<(String, String)>) -> Answer<Response> {
     let known = name == "scene.mp4" || (name.len() == 9 && name.ends_with(".jpg") && name[..5].bytes().all(|b| b.is_ascii_digit()));
     if !known { return Err(anyhow::anyhow!("no such file").into()); }
-    give(guest(&id)?.folder.0.join(name)).await
+    give(guest(&id)?.folder.0.join(name), &headers).await
 }
 async fn end_job(Path(id): Path<String>) -> Json<Value> { let gone = lock(&GUESTS).remove(&id); drop(gone); Json(Value::Null) }
 
@@ -328,17 +397,23 @@ async fn set_up(State(app): State<Arc<App>>, Json(what): Json<SetUp>) -> Answer<
 
 pub async fn serve(app: Arc<App>, listener: tokio::net::TcpListener) -> std::io::Result<()> {
     let shared = app.clone();
-    let mut hosts: Vec<String> = ["localhost", "127.0.0.1", "::1"].map(String::from).into();
-    hosts.extend(app.address.split("://").nth(1).and_then(|a| a.split('/').next()).map(String::from));
-    let service = StreamableHttpService::new(move || Ok(Server::Here(shared.clone())), Arc::new(LocalSessionManager::default()), StreamableHttpServerConfig::default().with_allowed_hosts(hosts));
+    net::Sessions::tidy();
+    // Any name for this computer will do: every request needs the key, and `guard` turns web pages away.
+    let mut config = StreamableHttpServerConfig::default().disable_allowed_hosts();
+    config.session_store = Some(Arc::new(net::Sessions));
+    let service = StreamableHttpService::new(move || Ok(Server::Here(shared.clone())), Arc::new(LocalSessionManager::default()), config);
     let router = Router::new()
         .route("/health", get(|| async { "Workprint" }))
+        .route("/tools", get(|| async { Json(tools()) }))
         .route("/run", post(run).layer(DefaultBodyLimit::max(4 << 20)))
         .route("/put/{secret}/{name}", put(upload)).route("/get/{secret}/{name}", get(download))
         .route("/environments", get(environments).post(set_up))
         .route("/jobs", post(new_job)).route("/jobs/{id}", get(job_status).delete(end_job)).route("/jobs/{id}/start", post(start_job)).route("/jobs/{id}/{name}", put(job_file).get(job_result))
         .with_state(app.clone())
         .nest_service("/mcp", service)
-        .layer(middleware::from_fn_with_state(app, guard));
-    axum::serve(listener, router).await
+        .layer(middleware::from_fn_with_state(app.clone(), guard));
+    let others = net::watch(app, router.clone());
+    let result = axum::serve(listener, router).await;
+    others.abort();
+    result
 }

@@ -36,7 +36,7 @@ await test('the film plays through a cut without stopping', async () => {
   // Sample every frame, and find the longest time the playhead stood still.
   const seen = await page(`const v = () => document.querySelector('#clock b').textContent, out = []
     const start = performance.now()
-    while (performance.now() - start < 3000) { out.push([performance.now() - start, v(), [...document.querySelectorAll('#screen video')].findIndex((x) => x.classList.contains('on'))]); await new Promise((r) => setTimeout(r, 16)) }
+    while (performance.now() - start < 3000) { out.push([performance.now() - start, v(), [...document.querySelectorAll('#pictures .slot')].findIndex((x) => x.style.visibility !== 'hidden' && x.style.opacity !== '0')]); await new Promise((r) => setTimeout(r, 16)) }
     return out`)
   const time = (t) => +t.split(':')[1]
   assert(time(seen.at(-1)[1]) - time(seen[0][1]) > 2.6, `only went from ${seen[0][1]} to ${seen.at(-1)[1]}`)
@@ -99,8 +99,23 @@ await test('scripts and outside pictures in a design do nothing', async () => {
   await agent.tool('play', { time: 1, paused: true }); await wait(700)
   assert.equal(await page(`return window.hacked ?? null`), null)
   assert.equal((await agent.tool('look', { times: [1] })).length, 1)
-  await agent.tool('remove_design', { placed: designs.at(-1).id })
+  await agent.tool('remove', { ids: [designs.at(-1).id] })
   await agent.tool('delete_design', { design: made.id })
+})
+await test('a clip gets a slow push in from its settings, changes speed, and gets a sound under it', async () => {
+  const before = await film()
+  await page(`const c = document.querySelector('.clip'), r = c.getBoundingClientRect(), at = { clientX: r.left + 30, clientY: r.top + 9, bubbles: true, cancelable: true, button: 0 }; c.dispatchEvent(new PointerEvent('pointerdown', at)); dispatchEvent(new PointerEvent('pointerup', at)); await new Promise((r) => setTimeout(r, 300))`)
+  await page(`[...document.querySelectorAll('button, [role=radio], label')].find((b) => b.textContent.trim() === 'Slow push in').click(); await new Promise((r) => setTimeout(r, 400))`)
+  assert((await film()).clips[0].to.zoom > 1)
+  await agent.tool('update_clip', { clip: before.clips[0].id, speed: 2, join: { kind: 'black', seconds: 0.5 } })
+  const [music] = await agent.tool('list_assets', { kind: 'audio' })
+  await agent.tool('add_sound', { asset: music.id, volume: 0.4, duck: 0.3 }); await wait(500)
+  const after = await film()
+  assert(Math.abs(after.length - before.length + before.clips[0].film_time[1] / 2) < 0.02)
+  await agent.tool('play', { time: 0 }); await wait(2500)
+  const seen = await page(`return [document.querySelector('#sounds').children.length, document.querySelector('#clock b').textContent]`)
+  assert(seen[0] > 0 && +seen[1].split(':')[1] > 1.4, seen.join())
+  await agent.tool('undo', { steps: 3 }); assert.deepEqual((await film()).clips, before.clips)
 })
 const go = (name) => page(`document.querySelector('[data-go=${name}]').click(); await new Promise((r) => setTimeout(r, 900))`)
 /** Waits in the window until some code gives an answer. */

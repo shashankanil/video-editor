@@ -1,6 +1,6 @@
 ---
 name: workprint
-description: Make and edit videos in Workprint - cut footage, add titles and captions, build 3D and generated scenes with three.js, shaders, Blender or CUDA, and export an MP4. Use when the user wants a video made, edited, shortened, titled or rendered, or mentions Workprint.
+description: Make and edit videos in Workprint - cut footage, cut to speech, add music, subtitles and titles, correct colour, build 3D and generated scenes with three.js, shaders, Blender or CUDA, and export an MP4. Use when the user wants a video made, edited, shortened, titled or rendered, or mentions Workprint.
 ---
 
 # Workprint
@@ -13,6 +13,7 @@ Start with `get_state`. Then read the guide for the job with `get_skill`:
 | --- | --- |
 | Footage into a film | `first-cut` |
 | Make it shorter | `tighten` |
+| Music, voice-overs, levels, speech | `sound` |
 | Titles, captions, name tags, cards | `designs` |
 | 3D, footage on planes in space, particles, generated pictures | `scenes` |
 | Realistic 3D with light and materials | `blender` |
@@ -22,7 +23,7 @@ Start with `get_state`. Then read the guide for the job with `get_skill`:
 
 ## Always
 
-- Look before you change something and after: `look` for films, `preview_scene` for scenes. You can't watch or hear video, so don't claim to.
-- Do related changes in one call (`set_clips`, `cut_ranges`), so the user can undo them in one step.
+- Look before you change something and after: `look` for films, `preview_scene` for scenes. For sound, `inspect` measures levels and silence, and `transcribe` gives the words. You can't watch or listen, so don't claim to.
+- Do related changes in one call (`edit_batch`, or `set_clips` and `cut_ranges`), so the user can undo them in one step.
 - Source files are never changed. Every edit can be undone.
 - Tell the user what you made, how long it is and what you weren't sure of.

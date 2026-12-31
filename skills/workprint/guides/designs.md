@@ -9,6 +9,8 @@ A design is flat and lies over the film. For anything with depth, light or parti
 
 First check `list_designs`. If one fits, place it with `add_design` and different values.
 
+For subtitles, don't place lines yourself. `transcribe`, then `set_captions` with `from_speech: true`. It uses the plain `subtitle` design. `caption` lights the words up, and a design of your own works if it has a `text` field. Fix a misheard word with `update_design` on that line.
+
 A design is a piece of HTML and CSS drawn over the film.
 
 - **The canvas is the film's own size:** 1920 by 1080. Size things in `vw`, `vh` or `vmin`.
@@ -35,5 +37,11 @@ A design is a piece of HTML and CSS drawn over the film.
 - White text over footage needs a shadow, a panel or a dark area behind it.
 - Entrances take 0.3 to 0.6 seconds. Exits are quicker. Nothing bounces unless the film is playful.
 - Leave it up long enough to read twice: about 0.4 seconds a word, and never under 1.5 seconds.
+
+**Match the built-in look** unless the user wants another. It is neon tube on near-black:
+
+- White text and white tubes. The colour is only in the light around them: `text-shadow: 0 0 .5vmin {{glow}}, 0 0 2vmin {{glow}}, 0 0 6vmin {{glow}}` for text, the same as `filter: drop-shadow(…)` for lines.
+- `ui-rounded` type, bold, on `rgb(7 7 12/.85)`. Red `#ff3b5c` and cyan `#2de2ff`. One lit thing at a time.
+- Signs flicker on, tubes draw themselves (`stroke-dashoffset` with `pathLength="100"`), and long text lights up as it is read. `get_design` with `title`, `end-card` or `caption` shows how.
 
 After saving, `add_design` and `look` at the film during the entrance, in the middle, and near the end.

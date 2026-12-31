@@ -14,11 +14,13 @@ The app isn't signed by Apple yet, so macOS blocks it the first time. Open it on
 
 ## What it does
 
-- **Watch.** Play a video or your film. Trim, split, reorder and reframe clips on the strip below it.
+- **Watch.** Play a video or your film. Trim, split, reorder and reframe clips on the strip below it. Set their speed, volume, colour, zoom, and how one becomes the next.
+- **Sound.** Music and voice-overs under the film. Music drops by itself while people speak.
+- **Speech.** Turned into words on your own computer, so agents can cut to what is said and make subtitles.
 - **Assets.** Your videos, sounds, pictures and 3D models. Files stay where they are and are never changed.
 - **Designs.** Titles, name tags, captions and cards. Agents can make new ones.
 - **Scenes.** Video made with code, in four engines. Start from a ready-made one, turn its knobs, and render it to a clip.
-- **Export.** A 1080p H.264 MP4 in `Movies/Workprint`.
+- **Export.** An H.264 MP4 in `Movies/Workprint`, up to 4K, at the loudness YouTube or podcasts want, with subtitles on the picture or beside it.
 
 <img src="docs/scenes.jpg" alt="Ready-made scenes in three.js, shaders, Blender and CUDA">
 <img src="docs/scene.jpg" alt="One scene, playing live beside its controls">
@@ -48,19 +50,46 @@ Leave out `blender` (a 387 MB download) or `cuda` if you don't need them. It add
 
 - **From your Mac:** on the Agents page, link it by its SSH address. Scenes that need Blender or CUDA render there, and the video comes back to your library.
 - **For agents on that computer:** they already have it. They edit, render and export there with no window.
-- **For agents somewhere else:** install Workprint next to them, and set `WORKPRINT_URL` and `WORKPRINT_TOKEN` for `workprint mcp`. Agents that take a web address can use `https://…/mcp` with the token as a bearer token. The token is in `~/.local/share/workprint/token`. Start the server with `workprint serve --host <address> --url <https address>`, and put HTTPS or a private network such as Tailscale in front of it.
 
 `workprint status` shows what a computer can render.
 
+## Agents on other computers
+
+Agents on your other computers can edit in the Workprint on this one, and the other way round. It's off until you turn it on.
+
+1. **Where the film is:** turn on **Over Tailscale** on the Agents page, or run `workprint network tailscale` on Linux. It shows an address and a key.
+2. **Where the agent is:** paste what it shows.
+   - With Workprint installed there, for every agent: `workprint join http://100.x.y.z:47800 <key>`. Files the agent uses are sent over by themselves.
+   - Without it, straight from Claude Code: `claude mcp add --transport http workprint http://100.x.y.z:47800/mcp --header "Authorization: Bearer <key>"`. Other agents that take an HTTP server work the same way.
+
+Tailscale encrypts what is sent. **This network** does the same on your home or office network, but there others could read it. **New key** shuts out everyone who joined. `workprint join off` and `workprint network off` go back.
+
+On the open internet, put HTTPS in front: `workprint serve --url https://your.address` behind a proxy. For `workprint mcp` in a container, set `WORKPRINT_URL` and `WORKPRINT_TOKEN` instead of joining.
+
+## What agents can do
+
+53 tools, in the same place for every agent:
+
+| | |
+| --- | --- |
+| Know the footage | `list_assets`, `import_assets`, `update_asset`, `remove_asset`, `look`, `inspect`, `transcribe` |
+| Films | `get_state`, `new_film`, `open_film`, `rename_film`, `delete_film`, `play`, `undo`, `redo` |
+| Cut | `edit_batch`, `set_clips`, `add_clip`, `update_clip`, `remove`, `split`, `cut_ranges` |
+| Over and under | `add_layer`, `update_layer`, `add_sound`, `update_sound`, `set_captions` |
+| Designs | `list_designs`, `get_design`, `save_design`, `delete_design`, `add_design`, `update_design` |
+| Scenes | `list_scenes`, `start_scene`, `update_scene`, `get_scene`, `save_scene`, `delete_scene`, `preview_scene`, `render_scene`, `scene_status`, `cancel_scene`, `list_environments`, `set_up_environment` |
+| Finish | `export`, `export_status`, `cancel_export`, `upload_url`, `download_url` |
+| Skills | `list_skills`, `get_skill`, `save_skill` |
+
 ## Safety
 
-Scenes are programs that agents write, so they run shut in. They have no network, and see no files except the ones the scene names. On Linux that is done with bubblewrap, on the Mac with the system's own sandbox. The server listens only on its own computer unless you say otherwise, and needs a key.
+Scenes are programs that agents write, so they run shut in. They have no network, and see no files except the ones the scene names. On Linux that is done with bubblewrap, on the Mac with the system's own sandbox. Workprint listens only on its own computer until you let others in, and always needs a key. Web pages can't connect.
 
 ## Limits
 
-- Films are 1920 × 1080 at 30 frames a second.
-- Each clip keeps its own sound. There is no separate music track yet.
-- Agents see frames but can't hear, so they can't cut to speech yet.
+- Films are 1920 × 1080 at 30 frames a second. A larger export is scaled up.
+- Agents see frames, read speech and measure sound. They can't judge how a voice or a song feels.
+- Turning speech into words downloads 190 MB the first time. It handles many languages, some better than others.
 
 ## How it is built
 
@@ -71,6 +100,8 @@ Rust and [Tauri](https://tauri.app), with plain HTML, CSS and JavaScript. There 
 | `src-tauri/src/store.rs` | The library, films, every edit, and undo |
 | `src-tauri/src/app.rs` | Every action by name. The window and agents both go through it |
 | `src-tauri/src/mcp.rs`, `connector.rs`, `agents.rs` | The MCP server, what agents start, and adding it to their settings |
+| `src-tauri/src/net.rs` | Letting agents on other computers in, and joining another Workprint |
+| `src-tauri/src/mix.rs`, `speech.rs`, `inspect.rs` | The film's sound, speech to words, and measuring |
 | `src-tauri/src/scenes.rs`, `engines/`, `sandbox.rs` | Rendering scenes, shut in |
 | `src-tauri/src/machines.rs`, `server.rs` | Linked computers, and running without a window |
 | `src-tauri/src/media/`, `render/` | Reading and writing video, and drawing pages to pictures |

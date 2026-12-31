@@ -66,6 +66,8 @@ UNIT
   systemctl --user daemon-reload
   systemctl --user enable --quiet workprint
   systemctl --user restart workprint
+  # Without this, it stops when you log out.
+  loginctl enable-linger 2>/dev/null || say 'It stops when you log out of this computer. To keep it running: sudo loginctl enable-linger "$USER"'
 fi
 [ "$agents" = no ] || "$bin/workprint" connect
 say "Workprint $new is ready."

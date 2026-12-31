@@ -89,17 +89,25 @@ pub fn install(name: &str, say: &dyn Fn(&str, f64)) -> Result<()> {
     }
 }
 
-fn fetch(name: &str, say: &dyn Fn(&str, f64)) -> Result<()> {
-    let Some(item) = DOWNLOADS.iter().find(|d| d.name == name) else {
-        bail!("{}", if name == "blender" { "install Blender from blender.org, then try again" } else { "there is no download of this for this computer" })
-    };
-    fs::create_dir_all(folder())?;
-    let archive = folder().join(format!("{name}.download"));
-    let text = format!("Downloading {name} ({} MB)", item.megabytes);
-    say(&text, 0.0);
-    let response = ureq::get(item.url).call().with_context(|| format!("can't download {name}"))?;
-    let size = response.headers().get("content-length").and_then(|v| v.to_str().ok()?.parse::<f64>().ok()).unwrap_or(item.megabytes as f64 * 1e6);
-    let (mut body, mut file, mut sum, mut got) = (response.into_body().into_reader(), fs::File::create(&archive)?, Sha256::new(), 0.0);
+/// What turns speech into words, in about a hundred languages.
+pub const SPEECH_MB: u32 = 190;
+pub fn speech_model(say: &dyn Fn(&str, f64)) -> Result<PathBuf> {
+    let file = folder().join("speech-small-q5.bin");
+    if !file.exists() {
+        fs::create_dir_all(folder())?;
+        let part = folder().join("speech.download");
+        download(&format!("Downloading what understands speech ({SPEECH_MB} MB)"), "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin",
+            "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", SPEECH_MB, &part, say)?;
+        fs::rename(part, &file)?;
+    }
+    Ok(file)
+}
+
+fn download(text: &str, url: &str, sha256: &str, megabytes: u32, to: &Path, say: &dyn Fn(&str, f64)) -> Result<()> {
+    say(text, 0.0);
+    let response = ureq::get(url).call().with_context(|| format!("{text} failed"))?;
+    let size = response.headers().get("content-length").and_then(|v| v.to_str().ok()?.parse::<f64>().ok()).unwrap_or(megabytes as f64 * 1e6);
+    let (mut body, mut file, mut sum, mut got) = (response.into_body().into_reader(), fs::File::create(to)?, Sha256::new(), 0.0);
     let mut chunk = vec![0; 1 << 18];
     loop {
         let n = body.read(&mut chunk)?;
@@ -107,11 +115,21 @@ fn fetch(name: &str, say: &dyn Fn(&str, f64)) -> Result<()> {
         file.write_all(&chunk[..n])?;
         sum.update(&chunk[..n]);
         got += n as f64;
-        say(&text, (got / size).min(1.0));
+        say(text, (got / size).min(1.0));
     }
     drop(file);
     let sum: String = sum.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    if sum != item.sha256 { let _ = fs::remove_file(&archive); bail!("the download of {name} is damaged or was changed; nothing was installed"); }
+    if sum != sha256 { let _ = fs::remove_file(to); bail!("{text}: what arrived is damaged or was changed, so it isn't used"); }
+    Ok(())
+}
+
+fn fetch(name: &str, say: &dyn Fn(&str, f64)) -> Result<()> {
+    let Some(item) = DOWNLOADS.iter().find(|d| d.name == name) else {
+        bail!("{}", if name == "blender" { "install Blender from blender.org, then try again" } else { "there is no download of this for this computer" })
+    };
+    fs::create_dir_all(folder())?;
+    let archive = folder().join(format!("{name}.download"));
+    download(&format!("Downloading {name} ({} MB)", item.megabytes), item.url, item.sha256, item.megabytes, &archive, say)?;
     say(&format!("Unpacking {name}"), 1.0);
     let part = folder().join(format!("{name}.part"));
     let _ = fs::remove_dir_all(&part);

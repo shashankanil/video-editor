@@ -1,11 +1,13 @@
-<!--{"name":"Name tag","description":"Who is speaking and what they do. Put it up as they start.","duration":4,"fields":[{"key":"name","label":"Name","kind":"text","default":"Maya Ortiz"},{"key":"role","label":"Role","kind":"text","default":"Boat builder"},{"key":"accent","label":"Accent","kind":"color","default":"#f0442b"}]}-->
+<!--{"name":"Name tag","description":"Who is speaking and what they do, sliding out from a lit tube. Put it up as they start.","duration":4,"fields":[{"key":"name","label":"Name","kind":"text","default":"Maya Ortiz"},{"key":"role","label":"Role","kind":"text","default":"Boat builder"},{"key":"accent","label":"Glow","kind":"color","default":"#ff3b5c"}]}-->
 <style>
-  .n { position: absolute; left: 6vw; bottom: 11vh; color: #fff; padding-left: 2.4vmin; text-shadow: 0 .2vmin 1.6vmin rgb(0 0 0/.55); animation: out .35s ease-in calc(var(--duration) - .35s) forwards }
-  .n::before { content: ""; position: absolute; left: 0; top: .6vmin; bottom: .6vmin; width: .7vmin; background: {{accent}}; transform-origin: bottom; animation: grow .45s cubic-bezier(.2,.8,.2,1) both }
-  b { display: block; font: 650 5vmin/1.12 -apple-system, sans-serif; letter-spacing: -.02em; animation: in .5s cubic-bezier(.2,.8,.2,1) .15s both }
-  span { display: block; margin-top: .8vmin; font: 400 3.5vmin/1.2 -apple-system, sans-serif; animation: in .5s cubic-bezier(.2,.8,.2,1) .25s both }
+  .n { position: absolute; left: 6vw; bottom: 10vh; max-width: 80vw; color: #fff; animation: out .35s ease-in calc(var(--duration) - .35s) forwards }
+  .n::before { content: ""; position: absolute; z-index: 1; left: 0; top: 0; bottom: 0; width: .9vmin; border-radius: 1vmin; background: #fff; box-shadow: 0 0 .5vmin .25vmin {{accent}}, 0 0 2.4vmin .4vmin {{accent}}, 0 0 7vmin {{accent}}; animation: grow .45s cubic-bezier(.2,.8,.2,1) both }
+  .w { margin-left: .45vmin; padding: 2.2vmin 5vmin 2.4vmin 3.6vmin; border-radius: 0 2vmin 2vmin 0; background: linear-gradient(90deg, color-mix(in srgb, {{accent}} 42%, rgb(7 7 12/.9)), rgb(7 7 12/.84) 48%); animation: open .6s cubic-bezier(.2,.8,.2,1) .25s both }
+  b { display: block; font: 700 7vmin/1.12 ui-rounded, -apple-system, sans-serif; letter-spacing: -.015em; animation: in .6s cubic-bezier(.2,.8,.2,1) .3s both }
+  span { display: block; margin-top: .6vmin; font: 500 4.2vmin/1.2 ui-rounded, -apple-system, sans-serif; color: color-mix(in srgb, {{accent}} 45%, #fff); animation: in .6s cubic-bezier(.2,.8,.2,1) .4s both }
   @keyframes grow { from { transform: scaleY(0) } }
-  @keyframes in { from { opacity: 0; transform: translateX(-2.5vmin) } }
+  @keyframes open { from { clip-path: inset(0 100% 0 0) } to { clip-path: inset(0) } }
+  @keyframes in { from { opacity: 0; transform: translateX(-4vmin) } }
   @keyframes out { to { opacity: 0 } }
 </style>
-<div class="n"><b>{{name}}</b><span>{{role}}</span></div>
+<div class="n"><div class="w"><b>{{name}}</b><span>{{role}}</span></div></div>

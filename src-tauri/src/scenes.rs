@@ -1,6 +1,6 @@
 //! Turns scenes into pictures and videos, on this computer or a linked one.
 
-use crate::{app::{App, Folder, Reply, blocking, lock}, machines::Machine, media::{self, FPS}, sandbox::{self, Allow}, store::*, tools};
+use crate::{app::{App, Folder, Reply, blocking, lock}, machines::Machine, media::{self, FPS}, mix, sandbox::{self, Allow}, store::*, tools};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -56,7 +56,9 @@ pub static STARTERS: std::sync::LazyLock<Vec<Starter>> = std::sync::LazyLock::ne
 });
 
 /// The edit that makes a scene from a starter. Files that aren't given are picked from the library.
-pub fn begin(data: &Data, id: &str, name: Option<String>, mut files: BTreeMap<String, String>, values: BTreeMap<String, String>) -> Result<Edit> {
+pub fn begin(data: &Data, how: serde_json::Value) -> Result<Edit> {
+    #[derive(Deserialize)] struct Start { starter: String, #[serde(default)] name: Option<String>, #[serde(default)] files: BTreeMap<String, String>, #[serde(default)] values: BTreeMap<String, String> }
+    let Start { starter: id, name, mut files, values } = serde_json::from_value(how).context("those arguments don't fit")?;
     let s = STARTERS.iter().find(|s| s.id == id).with_context(|| format!("no starter called {id}; there are: {}", STARTERS.iter().map(|s| s.id).collect::<Vec<_>>().join(", ")))?;
     // Videos first, because that is what these are for. A scene's own video would be odd in another.
     let own: Vec<_> = data.scenes.iter().filter_map(|s| s.asset.as_ref()).collect();
@@ -243,9 +245,10 @@ fn python(job: &Job, times: &[f64], folder: &Path, stop: &AtomicBool, progress: 
             let shape = asset.width.max(2) as f64 / asset.height.max(2) as f64;
             let (w, h) = if shape > 1.0 { (1920.0, 1920.0 / shape) } else { (1920.0 * shape, 1920.0) };
             let even = |n: f64| (n / 2.0).round() as u32 * 2;
-            let clip = Clip { id: String::new(), asset: asset.id.clone(), start: 0.0, end: asset.duration.min(120.0), fill: true, focus: 0.5 };
-            let film = Film { id: String::new(), name: String::new(), width: even(w), height: even(h), clips: vec![clip], overlays: vec![] };
-            media::export(&film, std::slice::from_ref(asset), vec![], &copy, stop, |_| ())?;
+            let clip = Clip::new(&asset.id, 0.0, asset.duration.min(120.0));
+            let film = Film { id: String::new(), name: String::new(), width: even(w), height: even(h), clips: vec![clip], overlays: vec![], sounds: vec![], layers: vec![] };
+            let (mixed, _) = mix::mix(&film, std::slice::from_ref(asset), &folder.join("sound"), None, stop)?;
+            media::export(&film, std::slice::from_ref(asset), vec![], &mixed, &media::How { width: film.width, height: film.height, quality: Default::default() }, &copy, stop, |_| ())?;
         } else { fs::copy(&asset.path, &copy)?; }
         files.insert(key, json!({"path": copy, "kind": asset.kind}));
     }

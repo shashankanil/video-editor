@@ -1,12 +1,15 @@
-<!--{"name":"Title","description":"The film's name, large, over the opening shot.","duration":4,"fields":[{"key":"title","label":"Title","kind":"text","default":"A film about boats"},{"key":"line","label":"Line below","kind":"text","default":"Shot over one summer"},{"key":"color","label":"Text","kind":"color","default":"#ffffff"}]}-->
+<!--{"name":"Title","description":"The film's name as a neon sign that flickers on over the opening shot.","duration":4,"fields":[{"key":"title","label":"Title","kind":"text","default":"A film about boats"},{"key":"line","label":"Line below","kind":"text","default":"Shot over one summer"},{"key":"color","label":"Text","kind":"color","default":"#fff4f6"},{"key":"glow","label":"Glow","kind":"color","default":"#ff3b5c"}]}-->
 <style>
-  .shade { position: absolute; inset: 0; background: radial-gradient(ellipse at center, rgb(0 0 0/.5), rgb(0 0 0/.12) 75%); animation: fade .6s both, out .5s ease-in calc(var(--duration) - .5s) forwards }
-  .t { position: absolute; inset: 0; display: grid; place-content: center; gap: 2.4vmin; padding: 0 9vw; text-align: center; color: {{color}}; animation: out .4s ease-in calc(var(--duration) - .45s) forwards }
-  h1 { margin: 0; font: 700 11vmin/1 -apple-system, sans-serif; letter-spacing: -.035em; text-wrap: balance; animation: up .8s cubic-bezier(.16,1,.3,1) .1s both }
-  p { margin: 0; font: 400 3.6vmin/1.3 -apple-system, sans-serif; opacity: .85; animation: up .8s cubic-bezier(.16,1,.3,1) .28s both }
-  @keyframes up { from { opacity: 0; transform: translateY(4vmin) } }
+  .shade { position: absolute; inset: 0; background: radial-gradient(ellipse at center, color-mix(in srgb, {{glow}} 16%, rgb(7 7 12/.74)), rgb(7 7 12/.3) 78%); animation: fade .6s both, out .5s ease-in calc(var(--duration) - .5s) forwards }
+  .t { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; padding: 0 8vw; text-align: center; color: {{color}}; animation: out .4s ease-in calc(var(--duration) - .45s) forwards }
+  h1 { margin: 0; font: 700 14vmin/1.02 ui-rounded, -apple-system, sans-serif; letter-spacing: -.02em; text-wrap: balance; text-shadow: 0 0 .5vmin {{glow}}, 0 0 2vmin {{glow}}, 0 0 6vmin {{glow}}, 0 0 13vmin {{glow}}; animation: strike .9s linear .1s both }
+  i { width: 46vmin; height: .7vmin; margin: 4.4vmin 0 3.6vmin; border-radius: 1vmin; background: #fff; box-shadow: 0 0 .4vmin .2vmin {{glow}}, 0 0 2.4vmin .3vmin {{glow}}, 0 0 6vmin {{glow}}; animation: draw .7s cubic-bezier(.2,.8,.2,1) .75s both }
+  p { margin: 0; font: 500 4.6vmin/1.3 ui-rounded, -apple-system, sans-serif; text-shadow: 0 0 2vmin rgb(7 7 12); animation: up .7s cubic-bezier(.16,1,.3,1) 1s both }
+  @keyframes strike { 0%, 9%, 20%, 34%, 46% { opacity: 0 } 10%, 19% { opacity: .55 } 35%, 45% { opacity: .85 } 47%, 60% { opacity: 1 } 61%, 67% { opacity: .5 } 68%, 100% { opacity: 1 } }
+  @keyframes draw { from { transform: scaleX(0) } }
+  @keyframes up { from { opacity: 0; transform: translateY(2.5vmin) } }
   @keyframes fade { from { opacity: 0 } }
   @keyframes out { to { opacity: 0 } }
 </style>
 <div class="shade"></div>
-<div class="t"><h1>{{title}}</h1><p>{{line}}</p></div>
+<div class="t"><h1>{{title}}</h1><i></i><p>{{line}}</p></div>

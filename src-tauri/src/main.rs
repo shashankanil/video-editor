@@ -3,14 +3,18 @@ mod app;
 mod connector;
 #[cfg(feature = "desktop")]
 mod desktop;
+mod inspect;
 mod machines;
 mod mcp;
 mod media;
+mod mix;
+mod net;
 mod render;
 mod sandbox;
 mod scenes;
 #[cfg(not(feature = "desktop"))]
 mod server;
+mod speech;
 mod store;
 mod tools;
 mod web;
@@ -23,7 +27,10 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("mcp") => wait(mcp::connector()),
+        Some("hear") => speech::worker(&args[1..]),
         Some("connect") => connect(),
+        Some("network") => net::network(&args[1..]),
+        Some("join") => net::join(&args[1..]).and_then(|()| if args.len() > 2 { connect() } else { Ok(()) }),
         #[cfg(feature = "desktop")]
         _ => { desktop::main(); Ok(()) }
         #[cfg(not(feature = "desktop"))]

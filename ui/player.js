@@ -1,137 +1,189 @@
-// Plays a list of stretches of files as one film. Two video elements take turns, so the next
-// stretch is already loaded when a cut comes.
+// Plays a film from its own files. Each clip or layer in view has a slot with a video or picture in it.
+// Clips that come next are loaded, and moving, before their cut.
+import { filmLength, indexAt, lengthOf, shown, startsOf } from './plan.js'
+
+const SOON = 2.5 // Load this long before it is needed.
+const EARLY = 0.5 // Start moving this long before it is seen.
+
 export class Player extends EventTarget {
-  /** `address` gives the address of a file from its id. */
-  constructor(videos, address) {
+  /** `screen` holds the pictures. `address` gives a file's address from its id, and `asset` the file itself. */
+  constructor(screen, address, asset) {
     super()
-    this.address = address
-    this.videos = videos
-    this.on = 0
-    this.index = 0
-    this.time = 0
-    this.playing = false
-    this.parts = []
-    this.quiet = false
-    // How long a loaded video takes to start moving, learned as it plays.
-    this.lead = 0.25
-    this.rolling = null
-    for (const video of videos) {
-      video.preload = 'auto'
-      // Frames stop while the window is covered, but the film must still cut on time.
-      video.addEventListener('timeupdate', () => this.#tick())
-      video.addEventListener('error', () => video === this.now && video.getAttribute('src') && this.dispatchEvent(new Event('trouble')))
-    }
+    Object.assign(this, { screen, address, asset, film: null, time: 0, playing: false, quiet: false, length: 0, slots: new Map(), spare: [], last: performance.now() })
+    // The film's mixed sound, when playing the clips one after another isn't enough.
+    this.mix = new Audio()
+    this.mix.preload = 'auto'
+    this.mixed = null
+    // Frames stop while the window is covered, but the film must still cut on time.
+    this.mix.addEventListener('timeupdate', () => this.#tick())
     const tick = () => { this.#tick(); requestAnimationFrame(tick) }
     requestAnimationFrame(tick)
   }
-  get now() { return this.videos[this.on] }
-  get next() { return this.videos[1 - this.on] }
-  get length() { return this.parts.reduce((sum, p) => sum + p.end - p.start, 0) }
+  get empty() { return !this.film?.clips.length }
+  /** The video or picture of the clip under the playhead. */
+  get now() { const at = this.film && indexAt(this.film, this.time); return at && this.slots.get(this.film.clips[at.index].id)?.media }
+  get muted() { return this.quiet }
+  set muted(value) { this.quiet = value; this.mix.muted = value }
 
-  /** parts: [{ asset, start, end, fill, focus }], with times in seconds of each file. */
-  load(parts, time = this.time) {
-    this.parts = parts
-    if (!parts.length) {
-      this.pause()
-      for (const video of this.videos) { video.removeAttribute('src'); video.load(); video.classList.remove('on') }
-      this.time = 0
-      return
-    }
+  load(film, time = this.time) {
+    this.film = film
+    this.length = filmLength(film)
+    this.starts = startsOf(film)
+    if (this.empty) { this.pause(); this.time = 0; this.#draw(); return }
     this.seek(Math.min(time, this.length))
   }
-  #find(time) {
-    let from = 0
-    for (const [index, part] of this.parts.entries()) {
-      const length = part.end - part.start
-      if (time < from + length || index === this.parts.length - 1) return { index, from, at: Math.min(part.start + time - from, part.end) }
-      from += length
-    }
+  /** Play this in place of the clips' own sound. `null` goes back to theirs. */
+  sound(url) {
+    if (url === this.mixed) return
+    this.mixed = url
+    this.mix.pause()
+    if (!url) { this.mix.removeAttribute('src'); this.mix.load(); return }
+    this.mix.src = url
+    this.mix.currentTime = this.time
   }
-  #put(video, part, at) {
-    const src = this.address(part.asset)
-    video.style.objectFit = part.fill ? 'cover' : 'contain'
-    video.style.objectPosition = part.fill ? `${part.focus * 100}% ${part.focus * 100}%` : ''
-    if (video.getAttribute('src') !== src) video.src = src
-    if (Math.abs(video.currentTime - at) > 0.004) video.currentTime = at
+  /** The mix waits until the picture moves, because video takes longer to start than sound. */
+  #startMix(video) {
+    if (!this.mixed || !this.mix.paused || this.mix.ended || this.mix.seeking || this.mix.readyState < 3) return
+    const moving = !video || !video.seeking && video.currentTime > this.from + 0.01
+    if (!moving && performance.now() - this.began < 700) return
+    if (Math.abs(this.mix.currentTime - this.time) > 0.03) { this.mix.currentTime = this.time; return }
+    this.mix.play().catch(() => {})
   }
+  #begin() { this.began = this.last = performance.now(); this.from = Infinity; this.mix.pause() }
+
   seek(time) {
-    if (!this.parts.length) return
+    if (this.empty) return
     this.time = Math.max(0, Math.min(time, this.length))
-    const { index, at } = this.#find(this.time)
-    this.index = index
-    const src = this.address(this.parts[index].asset)
-    if (this.now.getAttribute('src') !== src && this.next.getAttribute('src') === src) this.#swap()
-    this.#put(this.now, this.parts[index], at)
-    this.now.classList.add('on')
-    if (this.playing) this.#start()
-    this.#ready()
+    this.#begin()
+    if (this.mixed) this.mix.currentTime = this.time
+    this.#draw(true)
+    this.from = this.now?.currentTime ?? 0
   }
-  #ready() {
-    this.rolling = null
-    this.next.pause()
-    const part = this.parts[this.index + 1]
-    if (part) this.#put(this.next, part, part.start)
-  }
-  /** Start the next stretch, unseen and silent, so that it is moving when the cut comes. */
-  #roll(part) {
-    if (!this.rolling) {
-      this.rolling = { at: performance.now(), known: false }
-      this.next.muted = true
-      this.next.play().catch(() => {})
-    } else if (!this.rolling.known && this.next.currentTime > part.start + 0.001) {
-      this.rolling.known = true
-      const took = (performance.now() - this.rolling.at) / 1000 - (this.next.currentTime - part.start)
-      this.lead = Math.min(0.6, Math.max(0.02, this.lead * 0.5 + took * 0.5))
-    }
-  }
-  #swap() {
-    this.now.pause()
-    this.now.classList.remove('on')
-    this.on = 1 - this.on
-    this.now.classList.add('on')
-    this.now.muted = this.quiet
-  }
-  #start() { this.now.play().catch(() => {}) }
   play() {
-    if (!this.parts.length) return
+    if (this.empty) return
     if (this.time >= this.length - 0.03) this.seek(0)
     this.playing = true
-    this.#start()
+    this.#begin()
+    this.#draw()
+    this.from = this.now?.currentTime ?? 0
     this.dispatchEvent(new Event('state'))
   }
   pause() {
+    const was = this.playing
     this.playing = false
-    for (const video of this.videos) video.pause()
-    if (this.rolling) this.#ready()
+    this.mix.pause()
+    for (const slot of this.slots.values()) slot.video.pause()
+    if (was) this.#draw(true)
     this.dispatchEvent(new Event('state'))
   }
-  set muted(value) { this.quiet = value; this.now.muted = value }
-  get muted() { return this.quiet }
 
   #tick() {
-    if (this.playing && this.parts.length && !this.now.seeking) {
-      const part = this.parts[this.index]
-      const from = this.parts.slice(0, this.index).reduce((sum, p) => sum + p.end - p.start, 0)
-      const at = this.now.currentTime
-      if (at >= part.end - 0.008 || this.now.ended) {
-        if (this.index + 1 < this.parts.length) {
-          this.index++
-          this.time = from + part.end - part.start
-          const rolling = this.rolling
-          this.#swap()
-          if (!rolling) this.#put(this.now, this.parts[this.index], this.parts[this.index].start)
-          this.#start()
-          this.#ready()
-        } else {
-          this.time = this.length
-          this.pause()
-        }
-      } else {
-        this.time = Math.max(from, from + at - part.start)
-        const after = this.parts[this.index + 1]
-        if (after && at >= part.end - this.lead) this.#roll(after)
-      }
+    const now = performance.now(), passed = Math.min(1, (now - this.last) / 1000)
+    this.last = now
+    if (this.playing && !this.empty) {
+      const { index, from } = indexAt(this.film, this.time), clip = this.film.clips[index], end = from + lengthOf(clip), slot = this.slots.get(clip.id)
+      if (this.#mixing) this.time = this.mix.ended ? this.length : Math.max(this.time - 0.2, this.mix.currentTime)
+      else if (slot?.kind === 'video') {
+        // The clip that is heard keeps the time, so sound never jumps.
+        const v = slot.video
+        if (v.ended || v.currentTime >= clip.end - 0.008) this.time = end
+        else if (!v.seeking && v.readyState > 1) this.time = Math.max(from, from + (v.currentTime - clip.start) / (clip.speed ?? 1))
+      } else this.time = Math.min(end, this.time + passed)
+      if (this.time < this.length) this.#startMix(slot?.kind === 'video' ? slot.video : null)
+      if (this.time >= this.length - 0.001) { this.time = this.length; this.pause() }
+      else this.#draw()
     }
     this.dispatchEvent(new Event('time'))
+  }
+  get #mixing() { return this.mixed && !this.mix.paused && !this.mix.seeking && this.mix.readyState > 2 || this.mixed && this.mix.ended }
+
+  #slot(key, id) {
+    let slot = this.slots.get(key)
+    const src = this.address(id), kind = this.asset(id)?.kind === 'image' ? 'image' : 'video'
+    if (slot && slot.src !== src) { this.#free(key, slot); slot = null }
+    if (!slot) {
+      const known = this.spare.findIndex((s) => s.src === src)
+      slot = known >= 0 ? this.spare.splice(known, 1)[0] : this.spare.length > 2 ? this.spare.shift() : this.#make()
+      this.slots.set(key, slot)
+      Object.assign(slot, { kind, media: kind === 'image' ? slot.image : slot.video, early: false })
+      slot.video.hidden = kind !== 'video'; slot.image.hidden = kind !== 'image'
+      if (slot.src !== src) {
+        slot.src = src
+        if (kind === 'image') { slot.video.removeAttribute('src'); slot.video.load(); slot.image.src = src } else slot.video.src = src
+      }
+    }
+    return slot
+  }
+  #make() {
+    const box = document.createElement('div'), video = document.createElement('video'), image = document.createElement('img'), tint = document.createElement('i')
+    box.className = 'slot'
+    Object.assign(video, { playsInline: true, preload: 'auto', muted: true, preservesPitch: true })
+    image.alt = ''
+    video.addEventListener('timeupdate', () => this.#tick())
+    const slot = { box, video, image, tint, src: null }
+    video.addEventListener('error', () => video.getAttribute('src') && this.now === video && this.dispatchEvent(new Event('trouble')))
+    box.append(video, image, tint)
+    this.screen.append(box)
+    return slot
+  }
+  #free(key, slot) {
+    this.slots.delete(key)
+    slot.video.pause()
+    slot.video.muted = true
+    slot.box.style.visibility = 'hidden'
+    this.spare.push(slot)
+  }
+
+  /** Put every picture where it belongs. `exact` also moves them to the right frame. */
+  #draw(exact = false) {
+    const film = this.film, items = this.empty ? [] : shown(film, this.asset, this.time)
+    const wanted = new Set(items.map((s) => s.of)), soon = []
+    if (!this.empty) {
+      const { index } = indexAt(film, this.time), next = film.clips[index + 1]
+      if (next && this.starts[index + 1] - this.time < SOON) soon.push({ of: next.id, asset: next.asset, from: this.starts[index + 1], start: next.start, speed: next.speed ?? 1 })
+      for (const l of film.layers ?? []) if (l.at > this.time && l.at - this.time < SOON) soon.push({ of: l.id, asset: l.asset, from: l.at, start: l.start, speed: 1 })
+      for (const s of soon) wanted.add(s.of)
+    }
+    for (const [key, slot] of [...this.slots]) if (!wanted.has(key)) this.#free(key, slot)
+
+    const heard = !this.empty && film.clips[indexAt(film, this.time).index]
+    for (const [order, s] of items.entries()) {
+      const slot = this.#slot(s.of, s.asset), { box, video, media, tint } = slot, [x, y, w, h] = s.within, part = (v, of) => `${(v / of) * 100}%`
+      slot.early = false
+      Object.assign(box.style, { visibility: 'visible', zIndex: order, opacity: s.opacity, left: part(x, film.width), top: part(y, film.height), width: part(w, film.width), height: part(h, film.height), background: s.backed ? '#000' : 'none' })
+      Object.assign(media.style, { left: part(s.place[0] - x, w), top: part(s.place[1] - y, h), width: part(s.place[2], w), height: part(s.place[3], h) })
+      const c = s.color
+      media.style.filter = c ? `brightness(${c.brightness}) contrast(${c.contrast}) saturate(${c.saturation})` : ''
+      const m = c?.warmth ?? 0
+      tint.hidden = !m
+      if (m) tint.style.background = m > 0 ? `rgb(255 ${255 * (1 - 0.08 * m)} ${255 * (1 - 0.32 * m)})` : `rgb(${255 * (1 + 0.32 * m)} ${255 * (1 + 0.08 * m)} 255)`
+      if (slot.kind !== 'video') continue
+      const clip = film.clips.find((c) => c.id === s.of), speed = clip?.speed ?? 1, leads = clip === heard && !this.#mixing
+      video.muted = this.quiet || !leads || !!this.mixed || clip.volume === 0
+      video.volume = Math.min(1, clip?.volume ?? 1)
+      this.#follow(video, s.at, speed, exact, leads)
+    }
+    for (const s of soon) {
+      const slot = this.#slot(s.of, s.asset), { video, box } = slot
+      box.style.visibility = 'hidden'
+      if (slot.kind !== 'video') continue
+      video.muted = true
+      // Come in from before the cut where the file has something before it, and start a little early where it hasn't.
+      const back = Math.min(EARLY, s.start / s.speed), left = s.from - this.time, at = s.start - back * s.speed
+      if (this.playing && left <= (back || 0.12)) { slot.early = true; this.#follow(video, Math.max(at, s.start - left * s.speed), s.speed, false, !back) }
+      else if (!slot.early) { if (!video.paused) video.pause(); if (Math.abs(video.currentTime - at) > 0.004) video.currentTime = at }
+    }
+  }
+  /** Keep a video at a time. One that leads is left to run, because the others follow it. */
+  #follow(video, at, speed, exact, leads) {
+    const off = video.currentTime - at
+    if (!this.playing) { if (!video.paused) video.pause(); if (Math.abs(off) > 0.004) video.currentTime = at; return }
+    // A jump the user asked for replaces one that is still going on.
+    if (exact ? Math.abs(off) > 0.02 : !leads && Math.abs(off) > 0.5 && !video.seeking) video.currentTime = at
+    // Catch up within a second, in one go: changing the rate over and over makes it stutter.
+    const rate = video.playbackRate, busy = Math.abs(rate - speed) > 0.01
+    if (leads || busy && (Math.abs(off) < 0.02 || off > 0 === rate > speed)) { if (busy) video.playbackRate = speed }
+    else if (!busy && Math.abs(off) > 0.06 && !video.seeking) video.playbackRate = speed * (off > 0 ? 0.75 : 1.3)
+    if (video.paused && !video.ended) video.play().catch(() => {})
   }
 }
